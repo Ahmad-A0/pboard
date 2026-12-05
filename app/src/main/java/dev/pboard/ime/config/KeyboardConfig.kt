@@ -140,7 +140,7 @@ open class GboardDefaults : KeyboardConfig {
     override val toolbarPowerKey: String? = ToolbarItems.VOICE
     override val showSuggestionStrip = true
     override val autoCorrection = true
-    override val undoAutoCorrectOnBackspace = false
+    override val undoAutoCorrectOnBackspace = true
     override val autoCapitalization = true
     override val autoSpaceAfterPunctuation = false
     override val doubleSpacePeriod = true

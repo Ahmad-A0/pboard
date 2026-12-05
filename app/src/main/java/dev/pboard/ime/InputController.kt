@@ -107,6 +107,8 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
     private var textOnly = false
     /** The composing word is field text re-opened as it stood (focus, or the cursor placed at it), not edited since. */
     private var reopenedAsIs = false
+    /** The composing word is an auto-correction the user undid: it is not auto-corrected again ("probaly" + "s"). */
+    private var keepAsTyped = false
     private var composingFromGesture = false
     private var suggestions = Suggestions.EMPTY
     /** Candidates shown in the strip slots (left, middle, right, and a second emoji sharing the right slot). */
@@ -123,7 +125,10 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
     private var composingStart = -1
 
     // Smart behaviours
-    private class AutoCorrection(val typed: String, val corrected: String, val separator: String, val end: Int)
+    /** [picked]: the user picked [corrected] from the strip while [typed] was composed (no correction was applied). */
+    private class AutoCorrection(
+        val typed: String, val corrected: String, val separator: String, val end: Int, val picked: Boolean = false,
+    )
     private var lastAutoCorrection: AutoCorrection? = null
     /** The original of an auto-correction the user backspaced into; shown in the left slot to restore it. */
     private var revertOffer: AutoCorrection? = null
@@ -562,8 +567,27 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
         if (ac != null && cursor == ac.end && composing.isEmpty() && !word && ac.separator.isNotEmpty()) {
             lastAutoCorrection = null
             val before = ic.getTextBeforeCursor(ac.corrected.length + ac.separator.length, 0)?.toString()
-            if (before == ac.corrected + ac.separator && Config.current.undoAutoCorrectOnBackspace) {
-                // "Undo auto-correct on backspace" (off by default): restore exactly what was typed.
+            if (before == ac.corrected + ac.separator && !ac.picked && ac.separator != " " &&
+                Config.current.undoAutoCorrectOnBackspace
+            ) {
+                // A correction made by punctuation or Enter is undone in place and the separator stays (Gboard 18.6:
+                // "beleive." -> "believe.", backspace -> "beleive.", backspace -> "beleive").
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(before.length, 0)
+                ic.commitText(plain(ac.typed + ac.separator), 1)
+                ic.endBatchEdit()
+                cursor += ac.typed.length - ac.corrected.length
+                selEnd = cursor
+                rejectedCorrections += ac.typed.lowercase(locale)
+                val ctx = context()
+                runner.run { it.onAutoCorrectReverted(ctx, ac.typed, ac.corrected) }
+                updateShift()
+                refreshStrip()
+                return
+            }
+            if (before == ac.corrected + ac.separator && !ac.picked && Config.current.undoAutoCorrectOnBackspace) {
+                // "Undo auto-correct on backspace" (on by default in pboard, off in Gboard 18.6's own defaults):
+                // restore exactly what was typed.
                 ic.beginBatchEdit()
                 ic.deleteSurroundingText(before.length, 0)
                 cursor -= before.length
@@ -574,6 +598,7 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
                 composing.setLength(0)
                 composing.append(ac.typed)
                 textOnly = true
+                keepAsTyped = true
                 ic.setComposingText(plain(ac.typed), 1)
                 cursor += ac.typed.length
                 selEnd = cursor
@@ -582,13 +607,13 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
                 updateShift()
                 return
             }
-            if (before == ac.corrected + ac.separator) {
+            if (before == ac.corrected + ac.separator && ac.separator == " ") {
                 ic.beginBatchEdit()
                 ic.deleteSurroundingText(ac.separator.length, 0)
                 cursor -= ac.separator.length
                 selEnd = cursor
                 revertOffer = ac
-                correctionUnderEdit = ac
+                correctionUnderEdit = ac.takeUnless { it.picked }
                 correctionUnderEditStart = cursor - ac.corrected.length
                 restartComposingAtCursor()
                 ic.endBatchEdit()
@@ -698,7 +723,7 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
         cursor -= n
         selEnd = cursor
         // After a grapheme the word before it is re-opened, as after a key-event backspace ("a🇬🇧" -> "a": a | and).
-        if (!word) restartComposingAtCursor()
+        if (!word) { restartComposingAtCursor(); keepAsTyped = composing.isNotEmpty() }
         updateShift()
         if (composing.isEmpty()) refreshStrip()
     }
@@ -720,6 +745,9 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
             return
         }
         restartComposingAtCursor()
+        // Gboard 18.6: a committed word the user backspaced into and edits is not auto-corrected again on commit
+        // ("real" + space, backspace, "y", space: "realy "; typed fresh, "realy" becomes "really").
+        keepAsTyped = composing.isNotEmpty()
         updateShift()
         if (composing.isEmpty()) refreshStrip()
         checkHoldUndo()
@@ -1072,9 +1100,11 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
         if (c.kind == CandidateKind.EMOJI) { pickEmoji(c.text); return }
         emojiSource = null
         val offerTaken = revertOffer?.takeIf { c.text == it.typed }?.also { r ->
-            rejectedCorrections += r.typed.lowercase(locale)
-            val ctx = context()
-            runner.run { it.onAutoCorrectReverted(ctx, r.typed, r.corrected) }
+            if (!r.picked) {
+                rejectedCorrections += r.typed.lowercase(locale)
+                val ctx = context()
+                runner.run { it.onAutoCorrectReverted(ctx, r.typed, r.corrected) }
+            }
         } != null
         // The original retyped where it was corrected, then picked as typed: the same revert as committing it.
         if (!offerTaken && c.text == composing.toString()) retypedCorrection(c.text)?.let { r ->
@@ -1113,7 +1143,11 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
         resetComposing(finish = false)
         autoSpaceAt = cursor
         phantomSpace = false
-        lastAutoCorrection = null
+        // Backspace right after the pick re-opens the word with what was typed offered on the left, as after an
+        // auto-correction ("hel", pick "hello", backspace: "hel | hello | ..."). Not when a space already followed (the
+        // cursor jumped past it) or the pick also replaced the first half of a split word.
+        lastAutoCorrection = if (pickTyped.isNotEmpty() && pickTyped != c.text && replaced.isEmpty() &&
+            (next.isNullOrEmpty() || next[0] != ' ')) AutoCorrection(pickTyped, c.text, " ", cursor, picked = true) else null
         if (shift == ShiftState.ON || shift == ShiftState.AUTO) setShift(ShiftState.OFF)
         updateShift()
         refreshStrip()
@@ -1226,9 +1260,11 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
         // Separators and symbols.
         ic.beginBatchEdit()
         val punct = text.length == 1 && text[0] in SWAP_PUNCTUATION
+        var corrected: AutoCorrection? = null
         if (composing.isNotEmpty()) {
             commitComposing("", allowAutoCorrect = text.length == 1 && text[0] in CORRECTING_SEPARATORS)
             phantomSpace = false
+            corrected = lastAutoCorrection?.takeIf { it.end == cursor && it.separator.isEmpty() }
         }
         if (punct && autoSpaceAt == cursor && autoSpaceAt > 0) {
             // "word |" + "," -> "word,|": an automatic space before closing punctuation is removed.
@@ -1249,6 +1285,10 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
             ic.commitText(text, 1)
             cursor += text.length
             autoSpaceAt = -1
+            // Backspace right after "believe." (corrected by the period) undoes the correction (onDelete).
+            if (corrected != null && cursor == corrected.end + text.length) {
+                lastAutoCorrection = AutoCorrection(corrected.typed, corrected.corrected, text, cursor)
+            }
         }
         selEnd = cursor
         phantomSpace = false
@@ -1301,7 +1341,10 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
 
     private fun onEnter() {
         val ic = ic ?: return
-        if (composing.isNotEmpty()) commitComposing("", allowAutoCorrect = true)
+        val corrected = if (composing.isNotEmpty()) {
+            commitComposing("", allowAutoCorrect = true)
+            lastAutoCorrection?.takeIf { it.end == cursor && it.separator.isEmpty() }
+        } else null
         phantomSpace = false
         autoSpaceAt = -1
         lastAutoCorrection = null
@@ -1314,6 +1357,7 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
             ic.commitText("\n", 1)
             cursor += 1
             selEnd = cursor
+            if (corrected != null) lastAutoCorrection = AutoCorrection(corrected.typed, corrected.corrected, "\n", cursor)
         }
         updateShift()
         refreshStrip()
@@ -1340,7 +1384,7 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
         var replaced = ""
         if (allowAutoCorrect && !composingFromGesture && acIndex >= 0 &&
             correctionAllowed(typed, suggestions.candidates[acIndex].text) &&
-            typed.lowercase(locale) !in rejectedCorrections
+            typed.lowercase(locale) !in rejectedCorrections && !keepAsTyped
         ) {
             val cand = suggestions.candidates[acIndex]
             word = matchCase(cand.text, typed)
@@ -1386,6 +1430,7 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
         composingContext = null
         textOnly = false
         reopenedAsIs = false
+        keepAsTyped = false
     }
 
     /** The auto-correction that composing [typed] at [composingStart] undoes by retyping its original, if any. */
@@ -1437,7 +1482,7 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
         val cands = suggestions.candidates
         if (cands.isEmpty()) { host.showStrip(listOf(null, StripItem(typed), null)); return }
         val ac = if (!gesture && suggestions.autoCorrectIndex == 0 && correctionAllowed(typed, cands[0].text) &&
-            typed.lowercase(locale) !in rejectedCorrections && retypedCorrection(typed) == null) 0 else -1
+            typed.lowercase(locale) !in rejectedCorrections && retypedCorrection(typed) == null && !keepAsTyped) 0 else -1
         if (editor.kind == dev.pboard.ime.layout.FieldKind.EMAIL && !gesture) {
             // Measured: email fields show only the literal in the centre, no alternatives.
             slots[1] = cands.firstOrNull { it.text == typed } ?: Candidate(typed, 0f, CandidateKind.TYPED)

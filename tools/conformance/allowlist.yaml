@@ -13,6 +13,14 @@
     Deliberate improvement: Gboard 15.1 leaves "teh" and "helo" alone (they look like vocabulary to it);
     pboard corrects them to "the" / "hello".
 
+- id: undo-autocorrect-default-on
+  scenario: "^qol/CO-02/"
+  reason: >
+    pboard turns "Undo auto-correct on backspace" on by default; Gboard 18.6's own default is off (the farm's golden
+    Gboard runs with it off). With it on in Gboard 18.6 (checked on a read-only gb18-1 instance, 2026-12-05) the two
+    behave the same: "wierd " -> "weird ", backspace -> "wierd", space keeps it; "beleive." -> "believe.", backspace ->
+    "beleive."; letters added to the undone word are not corrected.
+
 - id: toolbar-contents
   kind: strip-layout
   subkind: "toolbar-items"

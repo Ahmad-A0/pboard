@@ -54,7 +54,7 @@ import dev.pboard.ime.toolbar.ToolbarItem
  * | `smart_compose` | bool | true | Text correction › Smart Compose master switch (legacy; the row now writes the scope) |
  * | `smart_compose_scope` | enum | messages | Text correction › Smart Compose: messages only / everywhere / off |
  * | `auto_correction` | bool | true | Text correction › Auto-correction |
- * | `undo_autocorrect_on_backspace` | bool | false | Text correction › Undo auto-correct on backspace |
+ * | `undo_autocorrect_on_backspace` | bool | true | Text correction › Undo auto-correct on backspace |
  * | `autospace_after_punctuation` | bool | false | Text correction › Autospace after punctuation |
  * | `auto_capitalization` | bool | true | Text correction › Auto-capitalization |
  * | `double_space_period` | bool | true | Text correction › Double-space period |
@@ -213,7 +213,7 @@ object Prefs {
     /** Where Smart Compose shows; off when [smartCompose] is false (a store from before the scope existed). */
     val smartComposeScope = enum("smart_compose_scope", SmartComposeScope.MESSAGES)
     val autoCorrection = bool("auto_correction", true)
-    val undoAutoCorrectOnBackspace = bool("undo_autocorrect_on_backspace", false)
+    val undoAutoCorrectOnBackspace = bool("undo_autocorrect_on_backspace", true)
     val autoSpaceAfterPunctuation = bool("autospace_after_punctuation", false)
     val autoCapitalization = bool("auto_capitalization", true)
     val doubleSpacePeriod = bool("double_space_period", true)
