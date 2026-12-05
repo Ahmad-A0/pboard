@@ -55,6 +55,8 @@ class TopBarView(context: Context, val d: Dimens) : View(context) {
     /** Ids drawn disabled (e.g. stickers/GIF in fields without rich content support, voice in email fields). */
     var disabledItems: Set<String> = emptySet()
         set(value) { field = value; invalidate() }
+    /** A disabled item was tapped: the IME says why instead of doing nothing (Gboard). */
+    var onDisabledItem: ((String) -> Unit)? = null
     var showVoice = true
         set(value) { field = value; invalidate() }
 
@@ -553,6 +555,7 @@ class TopBarView(context: Context, val d: Dimens) : View(context) {
                 if (armed >= 0) listener?.onSuggestionLongPress(armed)
                 else if (slot >= 0) listener?.onSuggestion(slot)
                 else if (item != null && item !in disabledItems) listener?.onToolbarItem(item)
+                else if (item != null) onDisabledItem?.invoke(item)
             }
             MotionEvent.ACTION_CANCEL -> {
                 if (draggingItem) { draggingItem = false; dragHost?.dragEnd(Float.NaN, Float.NaN) }

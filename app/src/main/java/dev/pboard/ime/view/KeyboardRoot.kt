@@ -41,8 +41,18 @@ class KeyboardRoot(context: Context, val d: Dimens) : FrameLayout(context) {
     private val imageDst = android.graphics.RectF()
     private val shadowPaint = Paint()
 
+    /** Where the last touch went down, in [overlay] coordinates: in-keyboard notices point there. */
+    var lastDownX = 0f
+        private set
+    var lastDownY = 0f
+        private set
+
     // Benchmark idle probe: count every touch the IME window handled (bench build type only).
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            lastDownX = ev.x - overlay.left
+            lastDownY = ev.y - overlay.top
+        }
         val handled = super.dispatchTouchEvent(ev)
         if (dev.pboard.BuildConfig.BENCH_PROBE) dev.pboard.ime.bench.BenchProbe.onTouch(ev.actionMasked)
         return handled

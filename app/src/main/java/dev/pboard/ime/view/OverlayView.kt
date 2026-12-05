@@ -240,6 +240,10 @@ class OverlayView(context: Context, val d: Dimens) : View(context) {
         // Measured on Gboard 15.1 (420 dpi): 100 px pill, 45 px side padding, 16 sp text, 19 px pointer.
         tipPaint.textSize = d.m(42f)
         tipPaint.typeface = painter.typeface
+        // A longer message (in-keyboard notices) shrinks to fit the keyboard's width rather than run off it.
+        val room = width - 2 * d.m(6f) - 2 * d.m(45f)
+        val natural = tipPaint.measureText(text)
+        if (natural > room && room > 0) tipPaint.textSize *= room / natural
         val w = tipPaint.measureText(text) + 2 * d.m(45f)
         val h = d.m(100f)
         val pointer = d.m(19f)

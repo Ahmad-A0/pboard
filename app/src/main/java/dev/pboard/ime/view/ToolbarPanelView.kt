@@ -60,9 +60,10 @@ class ToolbarPanelView(
 
     var dragHost: ToolbarDragHost? = null
 
-    /** Items this field cannot use (as on the bar): drawn greyed out, taps ignored (they can still be dragged). */
+    /** Items this field cannot use (as on the bar): drawn greyed out; a tap only says why (they can still be dragged). */
     var disabled: Set<String> = emptySet()
         set(value) { field = value; invalidate() }
+    var onDisabledItem: ((String) -> Unit)? = null
     private var dragHidden: String? = null
     private var dragInsert = -1
 
@@ -224,7 +225,9 @@ class ToolbarPanelView(
                     return true
                 }
                 velocity?.recycle(); velocity = null
-                if (p >= 0 && p < tiles.size && tiles[p].contains(e.x, e.y) && items[p].id !in disabled) onItem(items[p].id)
+                if (p >= 0 && p < tiles.size && tiles[p].contains(e.x, e.y)) {
+                    if (items[p].id !in disabled) onItem(items[p].id) else onDisabledItem?.invoke(items[p].id)
+                }
             }
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(startDrag)

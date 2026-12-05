@@ -274,7 +274,8 @@ object Prefs {
     val emojifyButton = bool("emojify_button", true)
     val emojiSuggestions = bool("emoji_suggestions", true)
     /** Online build: GIF and sticker search (KLIPY) in the GIF / sticker panels; off = local stickers only. */
-    val mediaSearch = bool("media_search", true)
+    // Off until the user turns it on (Settings, or the GIF tab's prompt): it sends searches to a third party (KLIPY).
+    val mediaSearch = bool("media_search", false)
     /** Online build: KLIPY's content_filter for GIF / sticker results. */
     val mediaContentFilter = enum("media_content_filter", MediaContentFilter.MEDIUM)
 

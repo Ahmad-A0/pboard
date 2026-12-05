@@ -113,6 +113,12 @@ build_apk() {
     echo "FATAL: $kind APK network permissions are [$net], expected [$want]" >&2; rm -f "$APK"; exit 5; fi
   if [ $HAVE_KEY = 1 ] && grep -q 'CN=Android Debug' <<<"$SIGNER_DN"; then
     echo "FATAL: release APK is signed with the debug key" >&2; rm -f "$APK"; exit 5; fi
+  # The settings change listener must survive R8 (SharedPreferences holds it weakly; see PboardPrefs.listener).
+  # Checked in the dex: R8's mapping does not list members it kept under their own name.
+  if ! apkanalyzer dex packages --defined-only "$APK" 2>/dev/null | grep -F >/dev/null \
+      'dev.pboard.prefs.PboardPrefs android.content.SharedPreferences$OnSharedPreferenceChangeListener listener'; then
+    echo "FATAL: $kind APK lacks PboardPrefs.listener (R8 removed it: settings stop updating after the first GC)" >&2
+    rm -f "$APK"; exit 5; fi
   SIZE="$(stat -c %s "$APK")"
   (cd "$OUT" && sha256sum "$(basename "$APK")" > "$(basename "$APK").sha256")
   cp -f app/build/outputs/mapping/release/mapping.txt "$OUT/$mapping" 2>/dev/null || true

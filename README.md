@@ -36,8 +36,8 @@ Harness: `tools/bench`. Method: `docs/bench/README.md`. FUTO Keyboard run: `docs
 ## Privacy
 
 - Typing, learned words and voice audio never leave the phone.
-- `pboard` connects only to search GIFs and stickers (the search text and a random ID that you can reset go to
-  [KLIPY](https://klipy.com); off with one switch) and to download packs from this repository's releases.
+- `pboard` connects only to [KLIPY](https://klipy.com) for GIF and sticker search, and to this repository's releases
+  to download packs.
 - `pboard-offline` has no network permission. Its build fails if one appears in the manifest.
 - Learned words stay in app storage and are excluded from Android backup. Nothing is learned in password fields.
 - Optional permissions: microphone (voice typing) and contacts (name suggestions, off by default).
@@ -45,7 +45,6 @@ Harness: `tools/bench`. Method: `docs/bench/README.md`. FUTO Keyboard run: `docs
 ## Missing
 
 - Languages other than English.
-- GIF and sticker search (needs network).
 
 ## Build
 

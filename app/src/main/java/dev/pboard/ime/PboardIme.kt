@@ -427,6 +427,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
             this.colors = colors
             listener = controller
             setTypeface(font)
+            onDisabledItem = ::explainDisabled
         }
         val kv = KeyboardView(this, dims, r.overlay).apply {
             painter = p
@@ -666,8 +667,13 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
                 // Translate's remembered languages are its own state, not keyboard settings: a rebuild would close
                 // the bar the user is choosing them in.
                 if (key in translateStateKeys) return@collect
+                // GIF / sticker search settings are read when a panel opens; a rebuild would close the GIF panel that
+                // its "Turn on" prompt just opened.
+                if (key == dev.pboard.prefs.Prefs.mediaSearch.key || key == dev.pboard.prefs.Prefs.mediaContentFilter.key) return@collect
                 clipboard.enabled = cfg.clipboardHistory
                 clipboard.retentionMs = cfg.clipboardRetentionHours * 3_600_000L
+                // Applied just above; nothing else draws from them (a rebuild would flash the clipboard panel).
+                if (key == Prefs.clipboardHistory.key || key == Prefs.clipboardRetentionHours.key) return@collect
                 val clear = cfg.learnedDataClearRequest
                 if (clear > lastClearRequest) {
                     lastClearRequest = clear
@@ -696,6 +702,18 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         // A toolbar rearranged in the "more" panel saves to prefs, which rebuilds the views: keep the panel open.
         val reopenToolbar = toolbarPanel != null
         val reopenResize = root?.resizeView != null
+        // Same for a panel whose own controls change a setting (the clipboard panel's on/off switch) or that is open
+        // while a setting changes elsewhere: the rebuilt keyboard comes back with that panel, not the letters.
+        val reopenPanel: (() -> Unit)? = when {
+            searchConnection != null || translate != null || voicePanel != null || packPrompt != null -> null
+            clipboardView != null -> { { openClipboard() } }
+            textEditingPanel != null -> { { openTextEditing() } }
+            emojiView != null -> { { openEmoji() } }
+            emoticonView != null -> { { openEmoticons() } }
+            stickerView != null -> { { openStickers(null) } }
+            gifView != null -> { { openGifs(null) } }
+            else -> null
+        }
         toolbarPanel = null
         setInputView(onCreateInputView())
         themeExtractView()
@@ -703,6 +721,15 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         if (currentInputEditorInfo != null && isInputViewShown) startView(currentInputEditorInfo, true)
         if (reopenToolbar) toggleToolbarPanel()
         if (reopenResize) openResize()
+        // Panels size themselves from the laid-out bar and keys (0 high right after the rebuild): wait for the layout.
+        if (reopenPanel != null && isInputViewShown) keyboardView?.let { kv ->
+            kv.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                    v.removeOnLayoutChangeListener(this)
+                    v.post { if (keyboardView === v) reopenPanel() }
+                }
+            })
+        }
     }
 
     /**
@@ -1094,11 +1121,82 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         if (gifAvailable()) add(dev.pboard.ime.emoji.ExpressionTab.GIF)
     }
 
-    /** GIF search can run here: online build with a key, the setting on, and a field that takes GIF or WebP. */
+    /**
+     * The GIF tab / toolbar item works here: online build with a key and a field that takes GIF or WebP. With search
+     * still off it opens the question whether to turn it on ([askMediaSearch]).
+     */
     private fun gifAvailable(): Boolean {
-        if (!mediaSearchOn() || editor.isPassword) return false
+        if (!dev.pboard.net.MediaSearch.available || editor.isPassword) return false
         val info = editor.info
         return dev.pboard.ime.rich.RichContent.accepts(info, "image/gif") || dev.pboard.ime.rich.RichContent.accepts(info, "image/webp")
+    }
+
+    /**
+     * A greyed-out toolbar item or expression tab was tapped: say why it cannot be used here rather than ignore the tap
+     * (Gboard: "This app does not support images here."). GIFs and stickers need the app to accept images in this text
+     * box (EditorInfo.contentMimeTypes); many apps do so only in their chat box.
+     */
+    private fun explainDisabled(id: String) {
+        val app = editor.info?.packageName?.let { pkg ->
+            runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
+        }?.takeIf { it.isNotBlank() && it.length <= 20 } ?: "This app"
+        val gif = id == ToolbarItems.GIF
+        val msg = when {
+            id != ToolbarItems.GIF && id != ToolbarItems.STICKER && id != ToolbarItems.VOICE && id != ToolbarItems.TRANSLATE -> return
+            editor.isPassword -> "Not available in password fields"
+            id == ToolbarItems.VOICE -> "Voice typing isn't available in this field"
+            id == ToolbarItems.TRANSLATE -> return
+            gif && !dev.pboard.net.MediaSearch.available -> "GIF search isn't in pboard-offline"
+            gif -> "$app doesn't support GIFs here"
+            else -> "$app doesn't support stickers here"
+        }
+        notice(msg)
+    }
+
+    private var noticeToken: Any? = null
+
+    /**
+     * A short message in a bubble pointing at where the user just tapped, inside the keyboard. Not a Toast: Android
+     * drops toasts from an app that is not in the foreground while its notifications are off ("Suppressing toast ...
+     * by user request"), which is how a keyboard normally runs, so those messages were never seen.
+     */
+    private fun notice(msg: String, long: Boolean = false) {
+        val r = root ?: return
+        val token = Any()
+        noticeToken = token
+        r.overlay.setTooltip(msg, r.lastDownX, (r.lastDownY - dims.m(66f)).coerceAtLeast(dims.m(130f)))
+        r.overlay.postDelayed({ if (noticeToken === token) { noticeToken = null; r.overlay.setTooltip(null) } },
+            if (long) 3500L else 2500L)
+    }
+
+    /**
+     * GIF / sticker search is off (the default: it talks to KLIPY): ask in the keys area before anything is sent, and
+     * on "Turn on" switch it on and continue with [then]. "Not now" goes back to the letters.
+     */
+    private fun askMediaSearch(then: () -> Unit) {
+        val r = root ?: return
+        val bar = topBar ?: return
+        val kv = keyboardView ?: return
+        if (anyPanelOpen()) restoreKeyboard()
+        lateinit var prompt: dev.pboard.ime.view.OptInPromptView
+        prompt = dev.pboard.ime.view.OptInPromptView(
+            this, dims, dev.pboard.ime.packs.PackPromptView.keyboardStyle(KeyboardTheme.colors(this)),
+            title = "Search GIFs and stickers?",
+            body = "pboard finds them with KLIPY: what you search for, and the GIFs and stickers you send, go to KLIPY. " +
+                "Nothing else you type leaves this phone. You can turn it off in Settings.",
+            decline = "Not now", accept = "Turn on", height = keysHeight(kv),
+            onAccept = {
+                if (packPrompt === prompt) {
+                    PboardPrefs.get(this)[dev.pboard.prefs.Prefs.mediaSearch] = true
+                    packPrompt = null
+                    then()
+                }
+            },
+            onDecline = { if (packPrompt === prompt) restoreKeyboard() },
+        )
+        packPrompt = prompt
+        kv.cancelAllTrackers()
+        r.setPanelContent(bar, prompt)
     }
 
     /** GIF / sticker search exists in this build and is switched on (Settings › Emojis, Stickers & GIFs). */
@@ -1130,6 +1228,8 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
             listener = object : dev.pboard.ime.emoji.ExpressionBarListener {
                 override fun onExpressionClose() = restoreKeyboard()
                 override fun onExpressionTab(tab: dev.pboard.ime.emoji.ExpressionTab) = openExpression(tab)
+                override fun onExpressionUnavailable(tab: dev.pboard.ime.emoji.ExpressionTab) = explainDisabled(
+                    if (tab == dev.pboard.ime.emoji.ExpressionTab.GIF) ToolbarItems.GIF else ToolbarItems.STICKER)
                 override fun onExpressionDelete() = controller.onDelete(false)
                 override fun onExpressionFeedback() { root?.let { feedback.keyDown(it, 0) } }
             }
@@ -1162,11 +1262,8 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         if (translate != null) closeTranslate()
         val r = root ?: return
         val source = mediaSource ?: return
-        if (!gifAvailable()) {
-            android.widget.Toast.makeText(this, if (!mediaSearchOn()) "GIF search is off in Settings" else "This app doesn't support GIFs here",
-                android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (!gifAvailable()) { explainDisabled(ToolbarItems.GIF); return }
+        if (!mediaSearchOn()) { askMediaSearch { openGifs(query) }; return }
         val colors = KeyboardTheme.colors(this)
         dropExpressionViews()
         val kind = dev.pboard.ime.media.MediaKind.GIF
@@ -1216,7 +1313,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
                         item.kind == dev.pboard.ime.media.MediaKind.GIF -> "This app doesn't support GIFs here"
                         else -> "This app doesn't accept stickers here"
                     }
-                    android.widget.Toast.makeText(this@PboardIme, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    notice(msg)
                 }
             }
         }
@@ -1584,7 +1681,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
             override fun onSticker(s: dev.pboard.ime.rich.StickerStore.Sticker) {
                 val ok = dev.pboard.ime.rich.RichContent.commit(this@PboardIme, currentInputConnection, currentInputEditorInfo, s.file, s.mime, "Sticker")
                 if (ok) { if (!editor.incognito) worker.execute { store.addRecent(s) } }
-                else android.widget.Toast.makeText(this@PboardIme, "This app doesn't accept stickers here", android.widget.Toast.LENGTH_SHORT).show()
+                else notice("This app doesn't accept stickers here")
             }
             override fun onStickerRemove(s: dev.pboard.ime.rich.StickerStore.Sticker) {
                 worker.execute { store.delete(s) }
@@ -1611,7 +1708,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         // The OCR engine and model ship in the separate scan pack (dev.pboard.pack.scan); the online build offers to
         // download it on the scan screen.
         if (!dev.pboard.ime.scan.Ocr.available(this) && !dev.pboard.net.PackDownloads.AVAILABLE) {
-            android.widget.Toast.makeText(this, "Scan text needs the pboard scan pack", android.widget.Toast.LENGTH_LONG).show()
+            notice("Scan text needs the pboard scan pack", long = true)
             return
         }
         startActivity(dev.pboard.ime.scan.ScanTextActivity.intent(this, editor.info?.packageName, editor.info?.fieldId ?: 0))
@@ -1659,6 +1756,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         }
         panel.dragHost = this
         panel.disabled = bar.disabledItems
+        panel.onDisabledItem = ::explainDisabled
         toolbarPanel = panel
         kv.cancelAllTrackers()
         bar.expanded = true
@@ -1872,7 +1970,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
             switchInputMethod(imi.id, voice)
             return
         }
-        android.widget.Toast.makeText(this, "Voice typing needs the pboard voice pack", android.widget.Toast.LENGTH_LONG).show()
+        notice("Voice typing needs the pboard voice pack", long = true)
     }
 
     // ------------------------------------------------------------------ voice typing

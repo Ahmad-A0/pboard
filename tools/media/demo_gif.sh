@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Record the README demo (docs/media/demo.gif): two sentences (the first two words tapped, the rest glide-typed) and
-# an emoji from the panel, typed without a break while the keyboard changes theme about every second.
+# Record the README demo (docs/media/demo.gif): a glide-typed sentence and an emoji from the panel, typed without a
+# break while the keyboard changes theme about every second.
 #
 #   ANDROID_SERIAL=emulator-5556 tools/media/demo_gif.sh [out.gif]
 #
@@ -49,23 +49,11 @@ IME=dev.pboard/.ime.PboardIme
 # Screen coordinates on the emoji panel: an emoji in the grid, and the ABC key.
 EMOJI_XY="${EMOJI_XY:-81,1764}"
 ABC_XY="${ABC_XY:-79,2212}"
-# The performance (demo_trace.py steps): "This" and "keyboard" are tapped with recorded taps: "This" (and the space
-# after it) as one person typed it in Google's TSI set (tsi/..., CC BY 4.0), "keyboard" joined from one person's
-# "mikey" and "board" in Vertanen and Kristensson's noisy typing set (vtap/..., CC BY 4.0; no set has the word
-# itself), then a made-up space tap. Every later word is glide-typed with a recorded stroke, ten different people,
-# from How We Swipe (hws/..., MIT) and swipe.futo.org (futo/..., MIT); the ids are in tools/data/human/splits/v1 or
-# tools/media/demo_strokes.jsonl. "doesnt" is glided as its letters and comes out with the apostrophe. keys=__ : two
-# spaces after a word make the full stop.
+# The performance (demo_trace.py steps): every word is glide-typed with a recorded stroke, from How We Swipe
+# (hws/..., MIT) and swipe.futo.org (futo/..., MIT); the ids are in tools/data/human/splits/v1 or
+# tools/media/demo_strokes.jsonl. (demo_trace.py also takes recorded taps: tap=..., see there.)
 if [ -z "${STEPS:-}" ]; then
   STEPS="
-    tap=tsi/user05/task1/26/w0
-    tap=vtap/vt_exp3/p6/mobile1940.50/w0:2-5+vtap/vt_exp3/p6/mobile582.42/w2:0-5
-    keys=_
-    glide=futo/test/185730
-    glide=futo/tune/1055394
-    glide=futo/tune/870889
-    glide=futo/tune/568119
-    keys=__
     glide=hws/ftf2k2qq6jgl7m0as04o673nhf/she_has_absolutely_everything/w3/1583037664656
     glide=hws/tgao1rq52v714595mtr89veicf/ill_get_you_one/w2/1581892610200
     glide=futo/tune/1124152
@@ -74,7 +62,7 @@ if [ -z "${STEPS:-}" ]; then
     glide=futo/tune/153060
     keys=_ emoji=@EMOJI@"
 fi
-typed="This keyboard doesn't have internet access. Everything you type stays on device "   # then the emoji
+typed="Everything you type stays on device "   # then the emoji
 EXPECT="${EXPECT:-$typed}"
 # The theme typed in, and the themes it changes to at equal intervals: the first after THEME_FIRST_MS, the last
 # (the first theme again: the GIF loops) THEME_LAST_MS before the end, while the emoji panel is still open, so that

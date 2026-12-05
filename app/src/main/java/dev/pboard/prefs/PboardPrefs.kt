@@ -35,7 +35,11 @@ class PboardPrefs private constructor(private val sp: SharedPreferences) {
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
-    // Strong reference: SharedPreferences only keeps listeners weakly.
+    // Strong reference: SharedPreferences only keeps listeners weakly. @Keep: the field is written but never read, so
+    // R8 removed it in release builds (0.1.x-0.2.0); the listener was then garbage collected and, from the first GC on,
+    // no change reached [changes]/[flow]: settings switches saved but never redrew, and the keyboard missed changes
+    // until its process restarted. tools/release.sh checks the R8 mapping still has this field.
+    @field:androidx.annotation.Keep
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         changedKeys.tryEmit(key) // null key = clear()
     }

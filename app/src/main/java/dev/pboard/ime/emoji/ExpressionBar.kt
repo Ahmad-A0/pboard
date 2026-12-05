@@ -19,6 +19,8 @@ interface ExpressionBarListener {
     fun onExpressionClose()
     /** An enabled tab other than the current one was tapped. */
     fun onExpressionTab(tab: ExpressionTab) {}
+    /** A tab this field cannot use was tapped: the IME says why (Gboard shows "This app does not support images here"). */
+    fun onExpressionUnavailable(tab: ExpressionTab) {}
     fun onExpressionDelete()
     /** A key-press haptic (the IME applies the user's vibration settings). */
     fun onExpressionFeedback() {}
@@ -28,7 +30,7 @@ interface ExpressionBarListener {
  * The bottom bar shared by the emoji, GIF, sticker and emoticon panels (Gboard 18.6, measured on the 392.7 dp phone):
  * 48 dp tall; "ABC" at 30.4 dp; four 60.4 x 38.2 dp pills at 97.5 + 65.5 k dp (emoji, GIF, sticker, ":-)" in 20 dp), the
  * current one in primary_fixed_dim with an on_primary_fixed_variant icon; tabs that cannot be used in this field are
- * drawn at 30 % and do nothing; delete at width - 34.7 dp (repeats while held). The owning view draws it with [draw]
+ * drawn at 30 % and only say why when tapped; delete at width - 34.7 dp (repeats while held). The owning view draws it with [draw]
  * and forwards touches that start inside it to [onTouch].
  */
 class ExpressionBar(private val d: Dimens, private val selected: ExpressionTab, private val enabled: Set<ExpressionTab>) {
@@ -48,6 +50,8 @@ class ExpressionBar(private val d: Dimens, private val selected: ExpressionTab, 
     }
 
     private var pressed = -1
+    /** Slot of a tab this field cannot use, while a tap on it is in progress (not drawn pressed). */
+    private var pressedOff = -1
 
     fun isEnabled(tab: ExpressionTab) = tab == selected || tab in enabled
 
@@ -113,7 +117,7 @@ class ExpressionBar(private val d: Dimens, private val selected: ExpressionTab, 
             android.view.MotionEvent.ACTION_DOWN -> {
                 pressed = hit(x, width)
                 val tab = ExpressionTab.entries.getOrNull(pressed - 1)
-                if (tab != null && !isEnabled(tab)) { pressed = -1; return false }
+                if (tab != null && !isEnabled(tab)) { pressedOff = pressed; pressed = -1; return false }
                 if (pressed == 5) {
                     listener?.onExpressionDelete()
                     handler.postDelayed(deleteRepeat, 400)
@@ -124,6 +128,9 @@ class ExpressionBar(private val d: Dimens, private val selected: ExpressionTab, 
                 handler.removeCallbacks(deleteRepeat)
                 val p = pressed
                 pressed = -1
+                val off = pressedOff
+                pressedOff = -1
+                if (off in 1..4 && hit(x, width) == off) listener?.onExpressionUnavailable(ExpressionTab.entries[off - 1])
                 when {
                     p == 0 -> listener?.onExpressionClose()
                     p in 1..4 -> {
@@ -132,7 +139,7 @@ class ExpressionBar(private val d: Dimens, private val selected: ExpressionTab, 
                     }
                 }
             }
-            android.view.MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(deleteRepeat); pressed = -1 }
+            android.view.MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(deleteRepeat); pressed = -1; pressedOff = -1 }
         }
         return true
     }
@@ -145,7 +152,7 @@ class ExpressionBar(private val d: Dimens, private val selected: ExpressionTab, 
         }
     }
 
-    fun cancel() { handler?.removeCallbacks(deleteRepeat); pressed = -1 }
+    fun cancel() { handler?.removeCallbacks(deleteRepeat); pressed = -1; pressedOff = -1 }
 
     /**
      * TalkBack targets (ids [idBase]..+5) for the bar drawn at [top]: Gboard's names ("Letter keyboard", "Emoji",
