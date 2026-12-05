@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Privacy: pboard has no network access (no INTERNET, enforced by the build's permission gate). Its only permissions:
+<!-- Privacy: this manifest has no network access (no INTERNET, enforced by the build's permission gate); the online
+     build adds INTERNET + ACCESS_NETWORK_STATE from src/online/AndroidManifest.xml. Its only other permissions:
      RECORD_AUDIO for on-device voice typing, requested at runtime only when the user taps the mic key
      (dev.pboard.ime.voice.VoicePermissionActivity); audio is recognised in-process and never stored or sent.
      READ_CONTACTS for the opt-in "Suggest contact names" setting (off by default), requested at runtime only when the

@@ -74,6 +74,8 @@ interface KeyboardHost {
     fun emojiCommitted(emoji: String) {}
     /** Toolbar "Stickers": the user's own sticker panel (dev.pboard.ime.rich). */
     fun openStickers() {}
+    /** Toolbar "GIFs" (online build): the GIF search panel (dev.pboard.ime.media). */
+    fun openGifs() {}
     /** Toolbar "Scan text" (dev.pboard.ime.scan). */
     fun openScanText() {}
 }
@@ -1035,6 +1037,7 @@ class InputController(private val host: KeyboardHost) : KeyboardActionListener, 
             dev.pboard.ime.config.ToolbarItems.RESIZE -> host.openResize()
             dev.pboard.ime.config.ToolbarItems.TRANSLATE -> host.openTranslate()
             dev.pboard.ime.config.ToolbarItems.STICKER -> { commitComposing(""); host.openStickers() }
+            dev.pboard.ime.config.ToolbarItems.GIF -> { commitComposing(""); host.openGifs() }
             "scan_text" -> { commitComposing(""); host.openScanText() }
         }
     }

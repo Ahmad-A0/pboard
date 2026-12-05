@@ -89,6 +89,8 @@ import dev.pboard.ime.toolbar.ToolbarItem
  * | `emoji_physical_alt_key` | bool | true | Emojis › Emoji with the physical keyboard |
  * | `emojify_button` | bool | true | Emojis › Button to add multiple emojis |
  * | `emoji_suggestions` | bool | true | Emojis › Suggestions while typing › Emojis |
+ * | `media_search` | bool | true | Emojis, Stickers & GIFs › GIF and sticker search (online build; KLIPY) |
+ * | `media_content_filter` | enum [MediaContentFilter] | medium | Emojis, Stickers & GIFs › Safe search (online build) |
  * | `personalization` | bool | true | Privacy › Personalize for you (on-device learning) |
  * | `learned_data_clear_request` | long | 0 | Privacy › Delete learned words and data (timestamp; IME wipes when it changes) |
  * | `toolbar_order` | list ids | see [ToolbarItem.DEFAULT_ORDER] | Toolbar order (first `toolbar_pinned_count` are on the bar) |
@@ -271,6 +273,10 @@ object Prefs {
     val emojiPhysicalAltKey = bool("emoji_physical_alt_key", true)
     val emojifyButton = bool("emojify_button", true)
     val emojiSuggestions = bool("emoji_suggestions", true)
+    /** Online build: GIF and sticker search (KLIPY) in the GIF / sticker panels; off = local stickers only. */
+    val mediaSearch = bool("media_search", true)
+    /** Online build: KLIPY's content_filter for GIF / sticker results. */
+    val mediaContentFilter = enum("media_content_filter", MediaContentFilter.MEDIUM)
 
     // ---- Privacy ----
     val personalization = bool("personalization", true)

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings that differ between the online build (this file) and the offline build (src/offline/res). -->
+<resources>
+    <string name="privacy_statement_summary">No analytics, and what you type never leaves this device. pboard connects only to search GIFs and stickers (KLIPY) and to download packs from its GitHub releases.</string>
+    <string name="translate_settings_intro">Translation runs on this device. Download a translation language, install a language pack app, or import a pack file (.zip).</string>
+</resources>

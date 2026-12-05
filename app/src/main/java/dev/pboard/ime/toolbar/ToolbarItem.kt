@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.BackHand
 import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Gif
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.SentimentSatisfied
@@ -27,7 +28,8 @@ import dev.pboard.R
  * Material Symbols font/vectors), [icon] the equivalent Material icon as a Compose [ImageVector] (Apache-2.0,
  * `material-icons-extended`). [activeIcon] is shown while the item's mode is on (e.g. floating).
  *
- * Gboard items deliberately absent: GIF search, Search, Share, Proofread — they need Google servers.
+ * Gboard items deliberately absent: Search, Share, Proofread — they need Google servers. GIF search exists only in
+ * the online build (KLIPY; [Availability.ONLINE]).
  */
 enum class ToolbarItem(
     val id: String,
@@ -51,8 +53,11 @@ enum class ToolbarItem(
     UNDO("undo", R.string.toolbar_undo, "undo", { Icons.AutoMirrored.Outlined.Undo }),
     SPLIT("split", R.string.toolbar_split, "vertical_split", { Icons.Outlined.VerticalSplit }, Availability.LARGE_SCREEN),
 
-    /** Local, user-imported stickers only (no sticker downloads); dev.pboard.ime.rich. */
+    /** The user's imported stickers (dev.pboard.ime.rich); in the online build also KLIPY sticker search. */
     STICKER("sticker", R.string.toolbar_sticker, "sticky_note_2", { Icons.AutoMirrored.Outlined.StickyNote2 }),
+
+    /** GIF search (online build only; KLIPY, dev.pboard.ime.media). */
+    GIF("gif", R.string.toolbar_gif, "gif", { Icons.Outlined.Gif }, Availability.ONLINE),
 
     /** On-device translation (dev.pboard.ime.translate); without an installed language pack it offers to add one. */
     TRANSLATE("translate", R.string.toolbar_translate, "translate", { Icons.Outlined.Translate }),
@@ -76,6 +81,9 @@ enum class ToolbarItem(
 
         /** In the catalogue for completeness but not offered until its on-device implementation exists. */
         PLANNED,
+
+        /** Only in the online build (network features: GIF search). */
+        ONLINE,
     }
 
     /** Whether the keyboard shows this item: on this screen size, and (the mic) while voice typing is on. */
@@ -83,6 +91,7 @@ enum class ToolbarItem(
         Availability.ALWAYS -> this != VOICE || voiceTyping
         Availability.LARGE_SCREEN -> largeScreen
         Availability.PLANNED -> false
+        Availability.ONLINE -> dev.pboard.net.MediaSearch.available
     }
 
     companion object {
@@ -91,12 +100,12 @@ enum class ToolbarItem(
         /**
          * Default order. The first [DEFAULT_BAR_ITEMS] are on the bar; the rest fill the "more" panel.
          * Gboard's order is search · sticker · GIF · clipboard · settings · theme · one-handed · text editing · …;
-         * pboard drops the server-backed items (search, GIF; stickers are local-only and not offered yet) and keeps
-         * the rest of Gboard's order.
+         * pboard drops search, keeps its usual bar (clipboard · settings · theme) and puts stickers and GIFs (online
+         * build only) in the panel in Gboard's order.
          */
         val DEFAULT_ORDER: List<ToolbarItem> = listOf(
             CLIPBOARD, SETTINGS, THEME, ONE_HANDED, TEXT_EDITING,
-            FLOATING, RESIZE, EMOJI, UNDO, SPLIT, STICKER, TRANSLATE, SCAN_TEXT,
+            FLOATING, RESIZE, EMOJI, UNDO, SPLIT, STICKER, GIF, TRANSLATE, SCAN_TEXT,
         )
 
         /**

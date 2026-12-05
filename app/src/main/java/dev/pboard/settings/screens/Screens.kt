@@ -39,6 +39,7 @@ import dev.pboard.settings.ui.SwitchPref
 import dev.pboard.settings.ui.SwitchRow
 import dev.pboard.settings.ui.TwoTargetSwitchRow
 import dev.pboard.settings.ui.collectAsState
+import dev.pboard.net.mediaSearchSettings
 import dev.pboard.settings.ui.rememberPrefs
 
 /**
@@ -164,6 +165,11 @@ fun VoiceScreen(nav: Navigator) {
     SettingsPage(stringResource(R.string.header_voice_typing), onBack = { nav.pop() }) {
         item { MainSwitchBar(stringResource(R.string.use_voice_typing), on) { prefs[Prefs.voiceTyping] = it } }
         item { BodyText(stringResource(R.string.voice_typing_note)) }
+        // Online build: Gboard 18.6's "Offline speech recognition / Manage downloaded languages" row, here the pack page.
+        if (dev.pboard.net.PackDownloads.AVAILABLE) item {
+            PrefRow(stringResource(R.string.pack_voice), summary = stringResource(R.string.downloads_manage),
+                enabled = on, onClick = { nav.push(Route.Downloads) })
+        }
     }
 }
 
@@ -251,6 +257,8 @@ fun EmojiScreen(nav: Navigator) {
         // is not read).
         item { Category(stringResource(R.string.suggestions_while_typing)) }
         item { SwitchPref(Prefs.emojiSuggestions, stringResource(R.string.emojis)) }
+        // Online build: GIF and sticker search (KLIPY); nothing in the offline build.
+        mediaSearchSettings()
     }
 }
 

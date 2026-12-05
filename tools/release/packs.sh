@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Release-signed pack APKs (voice, accurate voice, scan, translation) for the self-hosted update repo, so a phone with
-# release pboard can install them from its browser over the repo's private URL (pboard itself never downloads anything).
+# Release-signed pack APKs (voice, accurate voice, scan, translation) with their index.json: the assets of the GitHub
+# release tagged `packs` (tools/release/packs_release.sh), which the online build downloads from and users can install
+# by hand, and the self-hosted update repo's packs/ directory.
 #
 #   tools/release/packs.sh [--translate "es fr de" | all | none] [--repo DIR=dist/repo] [--no-repo] [--out DIR=dist/packs]
+#
+# Output in <out>: pboard-<name>-v<versionCode>.apk + .sha256 per pack, and index.json (format 1, read by
+# dev.pboard.packs.PackIndex; tools/release/pack_index.py). `--translate all` builds every language of
+# TranslatePacks.PACK_IDS that has released Firefox Translations models (languages without any are skipped).
 #
 # 1. inputs: fetches or verifies the pinned model files (tools/voice/fetch_voicepack.sh; tools/translate/build_pack.py
 #    per language, cached in tools/translate/.packs); the scan pack's model is in the repository
@@ -32,7 +37,9 @@ while [ $# -gt 0 ]; do
 done
 [ "$TRANSLATE" = none ] && TRANSLATE=""
 if [ "$TRANSLATE" = all ]; then
-  TRANSLATE="$(sed -n 's/.*"dev\.pboard\.pack\.translate\.\([a-z]*\)".*/\1/p' app/src/main/java/dev/pboard/ime/translate/TranslatePacks.kt | tr '\n' ' ')"
+  TRANSLATE="$(python3 -I -c 'import re, sys
+block = re.search(r"val PACK_IDS = listOf\((.*?)\)", open(sys.argv[1]).read(), re.S).group(1)
+print(" ".join(re.findall(r"\"([a-z]{2,3})\"", block)))' app/src/main/java/dev/pboard/ime/translate/TranslatePacks.kt)"
 fi
 BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
 APKSIGNER="${BT}apksigner"; AAPT2="${BT}aapt2"
@@ -54,9 +61,18 @@ echo "== app release signer: $APP_SIGNER"
 echo "== model inputs"
 tools/voice/fetch_voicepack.sh >/dev/null
 TR=tools/translate/.packs
+BUILT_LANGS=""
 for l in $TRANSLATE; do
-  [ -f "$TR/$l/translate/manifest.json" ] || python3 -I tools/translate/build_pack.py "$l" "$TR" --models "$TR/models" >/dev/null
+  if [ ! -f "$TR/$l/translate/manifest.json" ]; then
+    reg=(); [ -f "$TR/models.json" ] && reg=(--registry "$TR/models.json")
+    if ! python3 -I tools/translate/build_pack.py "$l" "$TR" --models "$TR/models" "${reg[@]}" >/dev/null; then
+      echo "   translation $l: no released models, skipped"; continue
+    fi
+    rm -f "$TR/pboard-translate-$l-v1.zip" # the import file is not needed here
+  fi
+  BUILT_LANGS="$BUILT_LANGS $l"
 done
+TRANSLATE="$BUILT_LANGS"
 
 # --- 2. build
 G=(--console=plain -q --no-configuration-cache -Ppboard.release=true)
@@ -81,7 +97,7 @@ if [ -z "${PBOARD_KEYSTORE:-}" ] && [ -n "$(prop lineage)" ]; then
   LINEAGE="$(prop lineage)"; [[ "$LINEAGE" = /* ]] || LINEAGE="$(dirname "$PROPS")/$LINEAGE"
   KS="$(prop storeFile)"; [[ "$KS" = /* ]] || KS="$(dirname "$PROPS")/$KS"
 fi
-: > "$OUT/packs.tsv"
+: > "$OUT/.packs.tsv"
 for name in "${!BUILT[@]}"; do
   src="${BUILT[$name]}"
   badging="$("$AAPT2" dump badging "$src")"
@@ -111,10 +127,11 @@ for name in "${!BUILT[@]}"; do
   perms="$("$AAPT2" dump permissions "$apk" | grep -c '^uses-permission' || true)"
   if [ "$perms" != 0 ]; then echo "FATAL: $apk requests permissions" >&2; rm -f "$apk"; exit 5; fi
   (cd "$OUT" && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
-  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$pkg" "$vcode" "$(basename "$apk")" "$(stat -c %s "$apk")" >> "$OUT/packs.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$pkg" "$vcode" "$(basename "$apk")" "$(stat -c %s "$apk")" >> "$OUT/.packs.tsv"
   echo "   $(basename "$apk")  $pkg  $(numfmt --to=iec-i --suffix=B "$(stat -c %s "$apk")")"
 done
 rm -f "$OUT"/.translate-*.apk
+python3 -I tools/release/pack_index.py "$OUT/.packs.tsv" "$OUT" "$APP_SIGNER"
 
 # --- 5. repo
 if [ $PUBLISH = 1 ]; then
@@ -122,24 +139,11 @@ if [ $PUBLISH = 1 ]; then
   python3 -I - "$OUT" "$REPO/packs" "$APP_SIGNER" <<'EOF'
 import html, json, os, shutil, sys
 out, dest, signer = sys.argv[1], sys.argv[2], sys.argv[3]
-about = {
-    "voice-en": "Voice typing: on-device speech recogniser (X-ASR streaming, English) - needed for the mic key",
-    "voice-en-accurate": "Optional: more accurate final text for voice typing (parakeet-110m, CC-BY-4.0)",
-    "scan": "Scan text: on-device OCR (Tesseract, English)",
-}
-packs = []
-for line in open(os.path.join(out, "packs.tsv")):
-    name, pkg, vcode, apk, size = line.rstrip("\n").split("\t")
-    for f in (apk, apk + ".sha256"):
+packs = json.load(open(os.path.join(out, "index.json")))["packs"]
+for p in packs:
+    for f in (p["file"], p["file"] + ".sha256"):
         shutil.copyfile(os.path.join(out, f), os.path.join(dest, f))
-    sha = open(os.path.join(out, apk + ".sha256")).read().split()[0]
-    lang = name[len("translate-"):] if name.startswith("translate-") else None
-    packs.append({"name": name, "package": pkg, "versionCode": int(vcode), "file": apk, "sizeBytes": int(size),
-                  "sha256": sha, "signerSha256": signer,
-                  "about": about.get(name) or "Translation pack: English <-> %s (Firefox Translations models, MPL-2.0)" % lang})
-order = {"voice-en": 0, "voice-en-accurate": 1, "scan": 2}
-packs.sort(key=lambda p: (order.get(p["name"], 3), p["name"]))
-json.dump({"packs": packs}, open(os.path.join(dest, "index.json"), "w"), indent=2)
+shutil.copyfile(os.path.join(out, "index.json"), os.path.join(dest, "index.json"))
 rows = "\n".join('<li><a href="%s">%s</a> <span>%s, %.1f MB, v%d</span><br>%s<br><code>SHA-256 %s</code></li>' % (
     html.escape(p["file"]), html.escape(p["file"]), html.escape(p["package"]), p["sizeBytes"] / 1e6, p["versionCode"],
     html.escape(p["about"]), p["sha256"]) for p in packs)

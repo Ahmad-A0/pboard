@@ -4,17 +4,21 @@ A privacy preserving Gboard alternative.
 
 ![demo](docs/media/demo.gif)
 
-Android keyboard with on-device autocorrect, prediction and glide typing. It has no `INTERNET` permission.
+Android keyboard with on-device autocorrect, prediction and glide typing. What you type stays on the phone.
 English (UK/US) only for now.
 
 ## Install
 
-Get the APK from [Releases](https://github.com/Ahmad-A0/pboard/releases), or
-[add it to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.pboard%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FAhmad-A0%2Fpboard%22%2C%22author%22%3A%22Ahmad-A0%22%2C%22name%22%3A%22pboard%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Epboard-%5B0-9%5D%5C%22%2C%5C%22invertAPKFilter%5C%22%3Afalse%2C%5C%22includePrereleases%5C%22%3Afalse%7D%22%7D)
-for updates.
+Each [release](https://github.com/Ahmad-A0/pboard/releases) has two APKs of the same app:
 
-Voice typing, translation (de/es/fr) and text scanning are separate APKs on the same release page. The keyboard
-can't download anything, so they are installed by hand.
+- `pboard-<version>.apk`: GIF and sticker search, and voice typing, translation and text scanning downloaded from
+  inside the app. Uses the network for those and nothing else.
+  [Add it to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.pboard%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FAhmad-A0%2Fpboard%22%2C%22author%22%3A%22Ahmad-A0%22%2C%22name%22%3A%22pboard%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Epboard-%5B0-9%5D%5C%22%2C%5C%22invertAPKFilter%5C%22%3Afalse%2C%5C%22includePrereleases%5C%22%3Afalse%7D%22%7D).
+- `pboard-offline-<version>.apk`: no `INTERNET` permission. Voice typing, translation and text scanning are separate
+  APKs on the [packs release](https://github.com/Ahmad-A0/pboard/releases/tag/packs), installed by hand.
+  [Add it to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.pboard%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FAhmad-A0%2Fpboard%22%2C%22author%22%3A%22Ahmad-A0%22%2C%22name%22%3A%22pboard%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Epboard-offline-%5B0-9%5D%5C%22%2C%5C%22invertAPKFilter%5C%22%3Afalse%2C%5C%22includePrereleases%5C%22%3Afalse%7D%22%7D).
+
+Both are signed with the same key, so you can switch between them in either direction without losing learned words.
 
 ## Accuracy
 
@@ -31,7 +35,10 @@ Harness: `tools/bench`. Method: `docs/bench/README.md`. FUTO Keyboard run: `docs
 
 ## Privacy
 
-- No network permission. The build fails if one appears in the manifest.
+- Typing, learned words and voice audio never leave the phone.
+- `pboard` connects only to search GIFs and stickers (the search text and a random ID that you can reset go to
+  [KLIPY](https://klipy.com); off with one switch) and to download packs from this repository's releases.
+- `pboard-offline` has no network permission. Its build fails if one appears in the manifest.
 - Learned words stay in app storage and are excluded from Android backup. Nothing is learned in password fields.
 - Optional permissions: microphone (voice typing) and contacts (name suggestions, off by default).
 

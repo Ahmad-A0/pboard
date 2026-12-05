@@ -1,9 +1,10 @@
 package dev.pboard.ime.translate
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.content.res.AssetManager
 import android.net.Uri
+import dev.pboard.packs.PackSource
+import dev.pboard.packs.PackStore
 import dev.pboard.translate.ModelSpec
 import dev.pboard.translate.PackManifest
 import dev.pboard.translate.PackStorage
@@ -15,19 +16,23 @@ import java.io.InputStream
 import java.util.zip.ZipInputStream
 
 /**
- * Installed translation packs. pboard has no network access, so models arrive in one of two ways (docs/translate.md):
+ * Installed translation packs. Models arrive in one of three ways (docs/translate.md):
  *
  *  1. **Pack APK** - a code-free APK (`android:hasCode="false"`) named `dev.pboard.pack.translate.<id>`, signed with the
- *     same key as pboard, holding the pack under `assets/translate/`. Read in place through [Context.createPackageContext];
- *     nothing is copied. Only the package names in [PACK_IDS] are visible to pboard (they are listed in `<queries>`).
- *  2. **Pack file** - a zip with `manifest.json` at its root, picked by the user with the system file picker
+ *     same key as pboard, holding the pack under `assets/translate/`. Installed as an app and read in place through
+ *     [Context.createPackageContext]; nothing is copied. Only the package names in [PACK_IDS] are visible to pboard
+ *     (they are listed in `<queries>`).
+ *  2. **Downloaded pack APK** (online build only) - the same APK downloaded by pboard, verified (checksum and pboard's
+ *     signing key) and kept in app storage (dev.pboard.packs.PackStore); its assets are read in place from the stored
+ *     APK. When a pack app is installed too, the newer version is used.
+ *  3. **Pack file** - a zip with `manifest.json` at its root, picked by the user with the system file picker
  *     (Settings › Translate › Import). It is checked, then extracted into app-private, no-backup storage.
  *
  * Packs only ever contain data. Nothing from a pack is executed, and every file is parsed defensively.
  */
 class TranslatePacks private constructor(private val ctx: Context) {
     /** Where a pack came from. */
-    enum class Source { APK, IMPORTED }
+    enum class Source { APK, DOWNLOADED, IMPORTED }
 
     class Installed(val manifest: PackManifest, val source: Source, val location: String, val storage: PackStorage) {
         val id: String get() = manifest.id
@@ -53,21 +58,16 @@ class TranslatePacks private constructor(private val ctx: Context) {
     /** Every direction available, as (from, to). */
     fun directions(): Set<Pair<String, String>> = installed().flatMap { p -> p.manifest.models.map { it.from to it.to } }.toSet()
 
-    private fun apkPacks(): List<Installed> {
-        val pm = ctx.packageManager
-        return PACK_IDS.mapNotNull { id ->
-            val pkg = PACKAGE_PREFIX + id
-            try {
-                pm.getPackageInfo(pkg, 0)
-                if (pm.checkSignatures(ctx.packageName, pkg) != PackageManager.SIGNATURE_MATCH) return@mapNotNull null
-                val assets = ctx.createPackageContext(pkg, 0).assets
-                val manifest = PackManifest.parse(assets.open("$ASSET_ROOT/${PackManifest.FILE}").use { it.readBytes().decodeToString() })
-                Installed(manifest, Source.APK, pkg, AssetStorage(assets))
-            } catch (e: PackageManager.NameNotFoundException) {
-                null
-            } catch (e: IOException) {
-                null
-            }
+    private fun apkPacks(): List<Installed> = PACK_IDS.mapNotNull { id ->
+        try {
+            val pack = PackSource.resolve(ctx, PACKAGE_PREFIX + id) ?: return@mapNotNull null
+            val assets = pack.assets
+            val manifest = PackManifest.parse(assets.open("$ASSET_ROOT/${PackManifest.FILE}").use { it.readBytes().decodeToString() })
+            Installed(manifest, if (pack.downloaded) Source.DOWNLOADED else Source.APK, pack.pkg, AssetStorage(assets))
+        } catch (e: IOException) {
+            null
+        } catch (e: RuntimeException) {
+            null // an unreadable stored APK
         }
     }
 
@@ -115,10 +115,11 @@ class TranslatePacks private constructor(private val ctx: Context) {
         }
     }
 
-    /** Removes an imported pack (pack APKs are uninstalled through the system). */
-    fun delete(id: String): Boolean {
-        val dir = File(importDir, id)
-        return dir.parentFile == importDir && dir.deleteRecursively()
+    /** Removes an imported or downloaded pack (pack apps are uninstalled through the system). */
+    fun delete(p: Installed): Boolean = when (p.source) {
+        Source.IMPORTED -> File(importDir, p.id).let { dir -> dir.parentFile == importDir && dir.deleteRecursively() }
+        Source.DOWNLOADED -> PackStore.delete(ctx, PACKAGE_PREFIX + p.id)
+        Source.APK -> false
     }
 
     private fun unzip(input: InputStream, into: File) {

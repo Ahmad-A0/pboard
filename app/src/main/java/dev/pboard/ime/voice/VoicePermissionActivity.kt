@@ -29,7 +29,7 @@ class VoicePermissionActivity : Activity() {
             .setTitle("Voice typing")
             .setMessage(
                 "To type with your voice, pboard needs access to the microphone. Speech is recognised on this device " +
-                    "by the voice pack; audio is never stored or sent anywhere (pboard has no internet access)." +
+                    "by the voice pack; audio is never stored or sent anywhere." +
                     if (blocked) "\n\nAllow \"Microphone\" in pboard's app settings." else ""
             )
             .setPositiveButton(if (blocked) "Open settings" else "Continue") { _, _ ->

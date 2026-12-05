@@ -16,7 +16,6 @@
     <string name="translate_to_desc">Translate text to %1$s</string>
 
     <string name="header_translate">Translate</string>
-    <string name="translate_settings_intro">Translation runs on this device. pboard has no internet access, so translation languages come as separately installed language packs: install a pack app, or import a pack file (.zip).</string>
     <string name="translate_installed_header">Installed languages</string>
     <string name="translate_none_installed">No translation languages installed yet.</string>
     <string name="translate_import">Import a language pack file</string>
@@ -27,6 +26,9 @@
     <string name="translate_pack_summary">%1$s · %2$s · %3$s</string>
     <string name="translate_source_apk">pack app</string>
     <string name="translate_source_file">imported file</string>
+    <string name="translate_source_download">downloaded</string>
+    <string name="translate_download">Download languages</string>
+    <string name="translate_download_summary">Translation languages to download from pboard\'s releases</string>
     <string name="translate_delete">Remove</string>
     <string name="translate_licence">Models: %1$s</string>
 </resources>

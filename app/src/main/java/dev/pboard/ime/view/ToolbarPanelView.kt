@@ -14,6 +14,7 @@ import android.view.ViewConfiguration
 import android.widget.OverScroller
 import dev.pboard.ime.theme.Dimens
 import dev.pboard.ime.theme.KeyboardColors
+import dev.pboard.ime.theme.KeyboardTheme
 import dev.pboard.ime.toolbar.ToolbarItem
 
 /**
@@ -52,12 +53,16 @@ class ToolbarPanelView(
     /** Content height: hint line, the rows of tiles and their labels, and a bottom margin. */
     private val contentHeight: Float
         get() {
-            val rows = (items.size + 1 + 3) / 4 // +1: room for a drop gap while dragging
-            return d.m(101f) + (rows - 1).coerceAtLeast(0) * d.m(192.5f) + tileH + d.m(42f) + d.m(36f)
+            val rows = (items.size + 1 + columns - 1) / columns // +1: room for a drop gap while dragging
+            return v(101f) + (rows - 1).coerceAtLeast(0) * v(192.5f) + tileH + v(42f) + v(36f)
         }
     private val maxScroll: Float get() = (contentHeight - panelHeight).coerceAtLeast(0f)
 
     var dragHost: ToolbarDragHost? = null
+
+    /** Items this field cannot use (as on the bar): drawn greyed out, taps ignored (they can still be dragged). */
+    var disabled: Set<String> = emptySet()
+        set(value) { field = value; invalidate() }
     private var dragHidden: String? = null
     private var dragInsert = -1
 
@@ -88,11 +93,44 @@ class ToolbarPanelView(
     }
 
     private val tileW get() = d.m(208f)
-    private val tileH get() = d.m(126f)
+    private val tileH get() = v(126f)
+
+    /**
+     * Vertical squeeze so every row of tiles and its label fits the panel (the keys' height): 1 while they fit, down to
+     * 0.75; only past that does the grid scroll. Ten items (GIFs added) make three rows, which at the measured 15.1
+     * spacing ran past a phone's key area and cut the last labels off. (Gboard 18.6 sidesteps it with a two-column
+     * list of six per page and page dots.)
+     */
+    private val vScale: Float
+        get() {
+            val rows = ((items.size + columns - 1) / columns).coerceAtLeast(1)
+            val natural = d.m(101f) + (rows - 1) * d.m(192.5f) + d.m(126f) + d.m(42f) + d.m(36f)
+            return (panelHeight / natural).coerceIn(0.75f, 1f)
+        }
+
+    /**
+     * Four columns on a phone held upright (measured); a wider panel (landscape, tablets) takes as many as fit, evened
+     * out over the rows, so a short landscape panel needs fewer rows instead of cutting the last one off.
+     */
+    private val columns: Int
+        get() {
+            val pitch = tileW + d.m(26f)
+            val fit = ((width - 2 * d.m(79f) + d.m(26f)) / pitch).toInt()
+            if (fit <= 4 || items.isEmpty()) return 4
+            val rows = (items.size + fit - 1) / fit
+            return maxOf(4, (items.size + rows - 1) / rows)
+        }
+
+    /** Left edge of the grid: the measured 79 px with four columns, else the grid centred. */
+    private val gridLeft: Float
+        get() = if (columns == 4) d.m(79f) else (width - (columns * (tileW + d.m(26f)) - d.m(26f))) / 2f
+
+    /** A measured vertical distance (px at 420 dpi) after [vScale]. */
+    private fun v(px: Float) = d.m(px) * vScale
 
     private fun cellRect(i: Int): RectF {
-        val l = d.m(79f) + (i % 4) * (tileW + d.m(26f))
-        val t = d.m(101f) + (i / 4) * d.m(192.5f) - scroll
+        val l = gridLeft + (i % columns) * (tileW + d.m(26f))
+        val t = v(101f) + (i / columns) * v(192.5f) - scroll
         return RectF(l, t, l + tileW, t + tileH)
     }
 
@@ -112,18 +150,23 @@ class ToolbarPanelView(
         text.typeface = Typeface.create(Typeface.DEFAULT, 500, false)
         text.textSize = d.m(36.75f)
         text.color = colors.keyLabel
-        canvas.drawText("Hold and drag to customize", width / 2f, d.m(59f) - scroll, text)
+        canvas.drawText("Hold and drag to customize", width / 2f, v(59f) - scroll, text)
         text.typeface = Typeface.DEFAULT
         val shown = if (dragHidden != null) gridLayout() else items
         for ((i, item) in shown.withIndex()) {
             val r = cellRect(i)
             if (item == null) continue // the lifted tile hovers over its drop cell
-            fill.color = if (dragHidden == null && i == pressed) colors.keyPressed else colors.key
+            val off = item.id in disabled
+            fill.color = when {
+                dragHidden == null && i == pressed && !off -> colors.keyPressed
+                off -> KeyboardTheme.blend(colors.background, colors.key, 0.5f)
+                else -> colors.key
+            }
             canvas.drawRoundRect(r, d.m(31.5f), d.m(31.5f), fill)
-            fill.color = colors.barIcon
-            Icons.draw(canvas, symbolFor(item.symbol), d.barIconBox, r.centerX(), r.centerY(), fill)
-            text.color = colors.keyLabel
-            canvas.drawText(context.getString(item.label), r.centerX(), r.bottom + d.m(42f), text)
+            fill.color = if (off) colors.barIconDisabled else colors.barIcon
+            Icons.draw(canvas, symbolFor(item.symbol), boxFor(item.symbol, d.barIconBox), r.centerX(), r.centerY(), fill)
+            text.color = if (off) colors.barIconDisabled else colors.keyLabel
+            canvas.drawText(context.getString(item.label), r.centerX(), r.bottom + v(42f), text)
         }
     }
 
@@ -181,7 +224,7 @@ class ToolbarPanelView(
                     return true
                 }
                 velocity?.recycle(); velocity = null
-                if (p >= 0 && p < tiles.size && tiles[p].contains(e.x, e.y)) onItem(items[p].id)
+                if (p >= 0 && p < tiles.size && tiles[p].contains(e.x, e.y) && items[p].id !in disabled) onItem(items[p].id)
             }
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(startDrag)
@@ -230,7 +273,11 @@ class ToolbarPanelView(
             "translate" -> Symbols.TRANSLATE
             "document_scanner" -> Symbols.SCAN
             "mic" -> Symbols.MIC
+            "gif" -> Symbols.GIF
             else -> Symbols.MORE
         }
+
+        /** Icon box: the GIF glyph is wide and drawn larger (as on the bar: 96.4 vs 62.7 px). */
+        fun boxFor(name: String, base: Float): Float = if (name == "gif") base * 96.4f / 62.7f else base
     }
 }

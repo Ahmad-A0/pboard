@@ -60,4 +60,29 @@ class TranslateLanguagesTest {
         assertEquals("Spanish", TranslateLanguages.displayName("es", Locale.ENGLISH))
         assertEquals("Español", TranslateLanguages.displayName("es", Locale.forLanguageTag("es")))
     }
+
+    @Test fun downloadableLanguagesPairWithEnglish() {
+        val ids = listOf("de", "es", "fr", "it")
+        val installed = setOf("en", "es", "fr", "de")
+        // target side of English, or any source: every language not installed yet
+        assertEquals(setOf("it"), TranslateLanguages.downloadable(ids, installed, source = false, other = "en"))
+        assertEquals(setOf("it"), TranslateLanguages.downloadable(ids, installed, source = true, other = "es"))
+        // packs pair with English only: from Spanish nothing can be downloaded as a target
+        assertEquals(emptySet<String>(), TranslateLanguages.downloadable(ids, installed, source = false, other = "es"))
+        assertEquals(setOf("de", "es", "fr", "it"), TranslateLanguages.downloadable(ids, setOf(), source = false, other = "en"))
+    }
+
+    @Test fun downloadedLanguageBecomesThePair() {
+        assertEquals("en" to "de", TranslateLanguages.afterDownload(dirs, "de", source = false))
+        assertEquals("fr" to "en", TranslateLanguages.afterDownload(dirs, "fr", source = true))
+        // only English -> German exists: picked as a source, it still ends up as the target
+        assertEquals("en" to "de", TranslateLanguages.afterDownload(dirs, "de", source = true))
+        assertNull(TranslateLanguages.afterDownload(dirs, "it", source = false))
+    }
+
+    @Test fun pickerListsDownloadableLanguagesAlphabetically() {
+        val (top, rest) = TranslateLanguages.pickerRows(setOf("es", "fr"), "es", emptyList(), setOf("de", "it", "fr")) { it.uppercase() }
+        assertEquals(listOf("es"), top.map { it.code })
+        assertEquals(listOf("de" to true, "fr" to false, "it" to true), rest.map { it.code to it.download })
+    }
 }

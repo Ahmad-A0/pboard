@@ -14,6 +14,20 @@ import dev.pboard.translate.LiveTranslation
 import dev.pboard.translate.Translator
 import dev.pboard.translate.Translators
 import java.util.concurrent.Executors
+import dev.pboard.ime.packs.PackPromptView
+import dev.pboard.ime.theme.KeyboardTheme
+import dev.pboard.net.PackDownloads
+import dev.pboard.packs.JobPhase
+import dev.pboard.packs.PackCatalog
+import dev.pboard.packs.PackDownloader
+import dev.pboard.packs.PackStatus
+import dev.pboard.packs.statuses
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * One open session of the translate bar (toolbar › Translate). The keyboard types into [connection] (the box);
@@ -50,7 +64,11 @@ class TranslateMode(
     private val main = Handler(Looper.getMainLooper())
     private val prefs = PboardPrefs.get(ctx)
     private val packs = TranslatePacks.get(ctx)
-    private val directions: Set<LangPair> = try { packs.directions() } catch (e: Exception) { emptySet() }
+    private var directions: Set<LangPair> = loadDirections()
+    /** Online build: languages not installed yet can be picked and downloaded (null in the offline build). */
+    private val downloads = PackDownloads.get(ctx)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var watching: Job? = null
     private var pair: LangPair? = TranslateLanguages.initial(directions, keyboardLanguage, prefs[Prefs.translateTarget])
 
     val bar = TranslateBarView(ctx, d, colors)
@@ -87,13 +105,24 @@ class TranslateMode(
             override fun onPickSource() = pick(source = true)
             override fun onPickTarget() = pick(source = false)
             override fun onSwap() = swap()
-            override fun onStatusTap() { if (directions.isEmpty()) host.openSettings(SETTINGS_ROUTE) }
+            override fun onStatusTap() {
+                val p = pending
+                when {
+                    p != null && downloads != null -> confirmDownload(p.first, p.second)
+                    directions.isEmpty() && downloads != null -> pick(source = false)
+                    directions.isEmpty() -> host.openSettings(SETTINGS_ROUTE)
+                }
+            }
         }
         updateChips()
+        // nothing installed: the next tap is on a download, so have the pack list ready (cached for a while)
+        if (directions.isEmpty()) downloads?.refresh()
         val p = pair
         if (p == null) bar.status = ctx.getString(R.string.translate_no_packs)
         else live.setDirection(p.first, p.second, "")
     }
+
+    private fun loadDirections(): Set<LangPair> = try { packs.directions() } catch (e: Exception) { emptySet() }
 
     private fun load(from: String, to: String): Translator? {
         val (pack, spec) = packs.find(from, to) ?: return null
@@ -214,18 +243,33 @@ class TranslateMode(
 
     private fun pick(source: Boolean) {
         val p = pair
-        if (p == null) { host.openSettings(SETTINGS_ROUTE); return }
-        val available = if (source) TranslateLanguages.sources(directions) else TranslateLanguages.targets(directions, p.first)
-        val current = if (source) p.first else p.second
+        if (p == null && downloads == null) { host.openSettings(SETTINGS_ROUTE); return }
+        val available = when {
+            p == null -> emptySet()
+            source -> TranslateLanguages.sources(directions)
+            else -> TranslateLanguages.targets(directions, p.first)
+        }
+        val current = (if (source) p?.first else p?.second).orEmpty()
         val recent = prefs[if (source) Prefs.translateRecentSources else Prefs.translateRecentTargets]
-        val (top, rest) = TranslateLanguages.pickerRows(available, current, recent) { TranslateLanguages.displayName(it) }
+        // online build: every language, those not installed yet marked for download
+        // (those the pack index offers; all of them until it has loaded once)
+        val offered = downloads?.catalog?.value?.index?.let { idx ->
+            TranslatePacks.PACK_IDS.filter { idx.byPackage(dev.pboard.packs.PackCatalog.translate(it)) != null }
+        } ?: TranslatePacks.PACK_IDS
+        downloads?.refresh()
+        val downloadable = if (downloads == null) emptySet() else TranslateLanguages.downloadable(
+            offered, directions.flatMapTo(HashSet()) { listOf(it.first, it.second) }, source,
+            (if (source) p?.second else p?.first) ?: TranslateLanguages.ENGLISH)
+        val (top, rest) = TranslateLanguages.pickerRows(available, current, recent, downloadable) { TranslateLanguages.displayName(it) }
         val title = ctx.getString(if (source) R.string.translate_from else R.string.translate_to)
-        val picker = LanguagePickerView(ctx, d, colors, title, top, rest) { row ->
+        val picker = LanguagePickerView(ctx, d, colors, title, top, rest, moreRow = downloads == null) { row ->
             host.showOverlay(null)
             val code = row?.code
             when {
                 row == null -> {}
                 code == null -> host.openSettings(SETTINGS_ROUTE)
+                row.download -> confirmDownload(code, source)
+                p == null -> {}
                 source -> {
                     prefs[Prefs.translateRecentSources] = TranslateLanguages.remember(recent, code)
                     setPair(TranslateLanguages.withSource(directions, p, code))
@@ -237,6 +281,68 @@ class TranslateMode(
             }
         }
         host.showOverlay(picker)
+    }
+
+    // ------------------------------------------------------------------ downloads (online build)
+
+    /** A language picked while not installed, and whether as the source; switched to once its pack is ready. */
+    private var pending: Pair<String, Boolean>? = null
+
+    /**
+     * "Download <language>?" with its size, over the keyboard; then its progress (in the card while it is open, in
+     * the status pill when no language is usable yet). When the pack is ready the bar switches to it, no reopening.
+     */
+    private fun confirmDownload(code: String, source: Boolean) {
+        val dl = downloads ?: return
+        val pkg = PackCatalog.translate(code)
+        val name = TranslateLanguages.displayName(code)
+        pending = code to source
+        watch(dl, pkg, code, source)
+        val k = KeyboardTheme.colors(ctx)
+        val style = PackPromptView.Style(
+            background = colors.dialog, surface = colors.dialog, text = colors.text, subtext = colors.hint,
+            accent = k.primary, onAccent = k.popupSelectedLabel, pressed = colors.pressed,
+        )
+        val card = PackPromptView(ctx, d, style, dl, pkg, ctx.getString(R.string.pack_prompt_translate_title, name),
+            { size -> if (size == null) PackCatalog.description(ctx, pkg) else ctx.getString(R.string.pack_prompt_translate_text, name, size) },
+            card = true, height = 0, onReady = { host.showOverlay(null) }, onClose = { host.showOverlay(null) })
+        host.showOverlay(card)
+    }
+
+    private fun watch(dl: PackDownloader, pkg: String, code: String, source: Boolean) {
+        watching?.cancel()
+        val name = TranslateLanguages.displayName(code)
+        var started = false
+        watching = scope.launch {
+            dl.statuses(ctx, listOf(pkg)).collect { m ->
+                if (!open) return@collect
+                when (val st = m[pkg]) {
+                    is PackStatus.Active -> {
+                        val text = if (st.job.phase == JobPhase.WAITING_FOR_WIFI) ctx.getString(R.string.translate_waiting_wifi, name)
+                            else ctx.getString(R.string.translate_downloading, name, st.job.percent.coerceAtLeast(0))
+                        if (pair == null) bar.status = text else if (!started) flashStatus(text)
+                        started = true
+                    }
+                    is PackStatus.Installed -> {
+                        pending = null
+                        directions = loadDirections()
+                        TranslateLanguages.afterDownload(directions, code, source)?.let { np ->
+                            val key = if (source) Prefs.translateRecentSources else Prefs.translateRecentTargets
+                            prefs[key] = TranslateLanguages.remember(prefs[key], code)
+                            bar.status = null
+                            setPair(np)
+                        }
+                        watching?.cancel()
+                    }
+                    is PackStatus.Failed -> if (started) {
+                        started = false
+                        if (pair == null) bar.status = ctx.getString(R.string.translate_download_failed, name)
+                        else flashStatus(ctx.getString(R.string.translate_download_failed, name))
+                    }
+                    else -> {}
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -263,6 +369,7 @@ class TranslateMode(
     /** Commits the field's translation (waiting briefly for one still being computed) and frees the model. */
     fun close() {
         if (!open) return
+        scope.cancel()
         statusTimeout?.let { main.removeCallbacks(it) }
         commitBox()
         open = false

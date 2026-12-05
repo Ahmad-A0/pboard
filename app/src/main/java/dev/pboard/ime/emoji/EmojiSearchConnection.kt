@@ -11,7 +11,12 @@ import android.view.inputmethod.BaseInputConnection
  * IME's input controller talks to this connection instead of the app's, so composing, suggestions and delete all
  * work on the query. [onChange] gets the query after every edit.
  */
-class EmojiSearchConnection(view: View, private val onChange: (String) -> Unit) : BaseInputConnection(view, true) {
+class EmojiSearchConnection(
+    view: View,
+    /** The search key (GIF / sticker search runs the query; emoji search has none). */
+    private val onAction: (() -> Unit)? = null,
+    private val onChange: (String) -> Unit,
+) : BaseInputConnection(view, true) {
     private val text = SpannableStringBuilder()
     private var batch = 0
 
@@ -49,13 +54,13 @@ class EmojiSearchConnection(view: View, private val onChange: (String) -> Unit) 
         if (event.action != KeyEvent.ACTION_DOWN) return true
         when (event.keyCode) {
             KeyEvent.KEYCODE_DEL -> deleteSurroundingText(1, 0)
-            KeyEvent.KEYCODE_ENTER -> {}
+            KeyEvent.KEYCODE_ENTER -> onAction?.invoke()
             else -> event.unicodeChar.takeIf { it > 0 }?.let { commitText(String(Character.toChars(it)), 1) }
         }
         return true
     }
 
-    override fun performEditorAction(actionCode: Int): Boolean = true
+    override fun performEditorAction(actionCode: Int): Boolean { onAction?.invoke(); return true }
 
     fun clear() {
         text.clear()

@@ -21,6 +21,7 @@ import dev.pboard.settings.screens.ClipboardScreen
 import dev.pboard.settings.screens.CrashReportsScreen
 import dev.pboard.settings.screens.DictionaryLanguagesScreen
 import dev.pboard.settings.screens.DictionaryScreen
+import dev.pboard.settings.screens.DownloadsScreen
 import dev.pboard.settings.screens.EditWordScreen
 import dev.pboard.settings.screens.EmojiScreen
 import dev.pboard.settings.screens.GlideScreen
@@ -63,11 +64,13 @@ sealed class Route(val path: String) {
     data object Toolbar : Route("toolbar")
     data object Translate : Route("translate")
     data object CrashReports : Route("crash_reports")
+    /** Online build only: pack downloads. */
+    data object Downloads : Route("downloads")
 
     companion object {
         private val simple = listOf(
             Home, Languages, AddLanguage, Preferences, Theme, TextCorrection, AutoCorrection, Glide, Voice, Stylus, PhysicalKeyboard,
-            Clipboard, Dictionary, DictionaryLanguages, Emoji, Privacy, About, Toolbar, Translate, CrashReports,
+            Clipboard, Dictionary, DictionaryLanguages, Emoji, Privacy, About, Toolbar, Translate, CrashReports, Downloads,
         ).associateBy { it.path }
 
         fun decode(path: String): Route? {
@@ -157,5 +160,6 @@ private fun Screen(route: Route, nav: Navigator) {
         Route.Toolbar -> ToolbarScreen(nav)
         Route.Translate -> TranslateScreen(nav)
         Route.CrashReports -> CrashReportsScreen(nav)
+        Route.Downloads -> DownloadsScreen(nav)
     }
 }

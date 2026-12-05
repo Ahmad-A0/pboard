@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ChromeReaderMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardAlt
@@ -55,6 +56,11 @@ fun HomeScreen(nav: Navigator) {
         item { HomeRow(Icons.Outlined.Assignment, stringResource(R.string.header_clipboard)) { nav.push(Route.Clipboard) } }
         item { HomeRow(Icons.AutoMirrored.Outlined.ChromeReaderMode, stringResource(R.string.header_dictionary)) { nav.push(Route.Dictionary) } }
         item { HomeRow(Icons.Outlined.Translate, stringResource(R.string.header_translate)) { nav.push(Route.Translate) } }
+        // Online build: voice, scan and translation packs to download (Gboard has no such page; its models update
+        // in the background).
+        if (dev.pboard.net.PackDownloads.AVAILABLE) item {
+            HomeRow(Icons.Outlined.Download, stringResource(R.string.header_downloads)) { nav.push(Route.Downloads) }
+        }
         item { GroupGap() }
         item { HomeRow(Icons.Outlined.Shield, stringResource(R.string.header_privacy)) { nav.push(Route.Privacy) } }
         item { HomeRow(Icons.Outlined.Info, stringResource(R.string.header_about)) { nav.push(Route.About) } }

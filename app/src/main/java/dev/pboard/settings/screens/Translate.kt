@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -37,9 +38,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Settings › Translate: the installed translation languages (pack apps and imported pack files) and "Import a
- * language pack file" (system file picker; pboard has no network access to download anything). Gboard's own
- * Translate page only has a cloud switch ("Translate your replies"), which pboard omits.
+ * Settings › Translate: the installed translation languages (pack apps, downloaded packs in the online build, and
+ * imported pack files), "Download languages" (online build: Settings › Downloads) and "Import a language pack file"
+ * (system file picker). Gboard's own Translate page only has a cloud switch ("Translate your replies"), which pboard
+ * omits.
  */
 @Composable
 fun TranslateScreen(nav: Navigator) {
@@ -68,6 +70,10 @@ fun TranslateScreen(nav: Navigator) {
     }
     SettingsPage(stringResource(R.string.header_translate), onBack = { nav.pop() }) {
         item { BodyText(stringResource(R.string.translate_settings_intro)) }
+        if (dev.pboard.net.PackDownloads.AVAILABLE) item {
+            PrefRow(stringResource(R.string.translate_download), summary = stringResource(R.string.translate_download_summary),
+                icon = Icons.Outlined.Download, onClick = { nav.push(dev.pboard.settings.Route.Downloads) })
+        }
         item {
             PrefRow(
                 stringResource(R.string.translate_import), summary = stringResource(R.string.translate_import_summary),
@@ -86,12 +92,16 @@ fun TranslateScreen(nav: Navigator) {
                     TranslateLanguages.displayName(it.from) + " → " + TranslateLanguages.displayName(it.to)
                 }
                 val size = m.models.sumOf { it.size }
-                val src = stringResource(if (p.source == TranslatePacks.Source.APK) R.string.translate_source_apk else R.string.translate_source_file)
+                val src = stringResource(when (p.source) {
+                    TranslatePacks.Source.APK -> R.string.translate_source_apk
+                    TranslatePacks.Source.DOWNLOADED -> R.string.translate_source_download
+                    TranslatePacks.Source.IMPORTED -> R.string.translate_source_file
+                })
                 val summary = stringResource(R.string.translate_pack_summary, pairs, Formatter.formatShortFileSize(ctx, size), src) +
                     if (m.license.isNotEmpty()) "\n" + stringResource(R.string.translate_licence, m.license) else ""
                 PrefRow(
                     m.name, summary = summary,
-                    trailing = if (p.source == TranslatePacks.Source.IMPORTED) ({
+                    trailing = if (p.source != TranslatePacks.Source.APK) ({
                         IconButton(onClick = { deleting = p }) { Icon(Icons.Outlined.Delete, stringResource(R.string.translate_delete)) }
                     }) else null,
                 )
@@ -103,7 +113,7 @@ fun TranslateScreen(nav: Navigator) {
             text = p.manifest.name, confirm = stringResource(R.string.translate_delete),
             onConfirm = {
                 deleting = null
-                scope.launch { withContext(Dispatchers.IO) { packs.delete(p.id) }; version++ }
+                scope.launch { withContext(Dispatchers.IO) { packs.delete(p) }; version++ }
             },
             onDismiss = { deleting = null },
         )

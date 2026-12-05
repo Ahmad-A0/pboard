@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Packs (voice, scan, translation) and their downloads in the online build (dev.pboard.packs, Settings › Downloads,
+     the keyboard's download prompts). -->
+<resources>
+    <string name="pack_voice">Voice typing</string>
+    <string name="pack_voice_about">English speech recognition that runs on this device</string>
+    <string name="pack_voice_accurate">More accurate voice typing</string>
+    <string name="pack_voice_accurate_about">Optional: improves the final text of English voice typing. Needs Voice typing.</string>
+    <string name="pack_scan">Scan text</string>
+    <string name="pack_scan_about">Reads English text in photos, on this device</string>
+    <string name="pack_translate_about">Translation to and from English, on this device</string>
+
+    <string name="header_downloads">Downloads</string>
+    <string name="downloads_storage">Downloaded packs use %1$s</string>
+    <string name="downloads_storage_none">No packs downloaded yet</string>
+    <string name="downloads_cat_voice">Voice typing</string>
+    <string name="downloads_cat_scan">Scan text</string>
+    <string name="downloads_cat_translate">Translation languages</string>
+    <string name="downloads_privacy">Packs are downloaded from pboard\'s releases on GitHub only when you ask for them. pboard checks that each pack is unchanged and signed with pboard\'s own key before using it. Nothing else is sent.</string>
+    <string name="downloads_installed_app">Installed as an app</string>
+    <string name="downloads_manage">Manage downloads</string>
+    <string name="downloads_index_error">Couldn\'t load the list of packs</string>
+
+    <string name="pack_state_size">%1$s</string>
+    <string name="pack_state_checking">Checking…</string>
+    <string name="pack_state_queued">Waiting to download…</string>
+    <string name="pack_state_waiting_wifi">Waiting for Wi-Fi · %1$s</string>
+    <string name="pack_state_waiting_network">Waiting for a connection…</string>
+    <string name="pack_state_downloading">Downloading… %1$d%% of %2$s</string>
+    <string name="pack_state_downloading_unknown">Downloading…</string>
+    <string name="pack_state_installing">Checking and installing…</string>
+    <string name="pack_state_installed">Downloaded · %1$s</string>
+    <string name="pack_state_update">Update available · %1$s</string>
+    <string name="pack_state_not_listed">Not available for download</string>
+    <string name="pack_state_wrong_device">Not available for this device</string>
+    <string name="pack_state_newer_app">Needs a newer version of pboard</string>
+
+    <string name="pack_error_no_network">No internet connection. Connect and try again.</string>
+    <string name="pack_error_server">Couldn\'t reach the download server. Try again later.</string>
+    <string name="pack_error_download">Download failed. Try again.</string>
+    <string name="pack_error_verify">The download was damaged or not signed by pboard, so it was deleted. Try again.</string>
+    <string name="pack_error_no_space">Not enough storage. Free up %1$s and try again.</string>
+    <string name="pack_error_no_space_short">Not enough storage. Free up space and try again.</string>
+    <string name="pack_error_install">Couldn\'t install the pack. Try again.</string>
+
+    <string name="pack_action_download">Download</string>
+    <string name="pack_action_update">Update</string>
+    <string name="pack_action_cancel">Cancel</string>
+    <string name="pack_action_retry">Retry</string>
+    <string name="pack_action_delete">Delete</string>
+    <string name="pack_action_not_now">Not now</string>
+    <string name="pack_action_close">Close</string>
+    <string name="pack_action_download_now">Download now</string>
+    <string name="pack_action_wait_wifi">Wait for Wi-Fi</string>
+    <string name="pack_action_download_desc">Download %1$s</string>
+    <string name="pack_action_update_desc">Update %1$s</string>
+    <string name="pack_action_cancel_desc">Cancel downloading %1$s</string>
+    <string name="pack_action_delete_desc">Delete %1$s</string>
+    <string name="pack_action_retry_desc">Retry %1$s</string>
+
+    <string name="pack_delete_confirm">Delete %1$s? You can download it again later.</string>
+    <string name="pack_metered_title">Download over mobile data?</string>
+    <string name="pack_metered_text">%1$s is %2$s. You\'re on mobile data, so the download may cost you. You can also wait for Wi-Fi.</string>
+    <string name="pack_notification_title">pboard: %1$s</string>
+    <string name="pack_ready">%1$s is ready</string>
+
+    <!-- keyboard prompts -->
+    <string name="pack_prompt_voice_title">Download voice typing?</string>
+    <string name="pack_prompt_voice_text">Voice typing runs on this device: nothing you say leaves it. It needs a one-time download of %1$s.</string>
+    <string name="pack_prompt_voice_checking">Voice typing runs on this device and needs a one-time download.</string>
+    <string name="pack_prompt_translate_title">Download %1$s?</string>
+    <string name="pack_prompt_translate_text">Translation runs on this device. %1$s needs a one-time download of %2$s.</string>
+    <string name="pack_prompt_scan_title">Download Scan text?</string>
+    <string name="pack_prompt_scan_text">Scan text reads photos on this device. It needs a one-time download of %1$s.</string>
+    <string name="pack_prompt_downloading">Downloading %1$s… %2$d%%</string>
+    <string name="pack_prompt_keep_typing">You can keep typing while it downloads.</string>
+    <string name="pack_prompt_ready_voice">Voice typing is ready</string>
+    <string name="translate_downloading">Downloading %1$s… %2$d%%</string>
+    <string name="translate_waiting_wifi">%1$s: waiting for Wi-Fi</string>
+    <string name="translate_download_failed">Couldn\'t download %1$s</string>
+</resources>

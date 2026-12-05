@@ -27,7 +27,6 @@ import kotlin.math.min
 
 interface EmojiPanelListener {
     fun onEmoji(emoji: String)
-    fun onEmojiDelete()
     fun onEmojiClose()
     fun onEmojiSearch() {}
     /** A key-press haptic (the IME applies the user's vibration settings). */
@@ -37,12 +36,16 @@ interface EmojiPanelListener {
 /**
  * Gboard-style emoji panel (18.6 layout) drawn in one View: header (back button, search pill, category tabs), a
  * scrolling 8-column grid with sentence-case section headers, and the bottom bar (ABC, emoji / GIF / sticker /
- * emoticon tabs, delete). Long-press shows the skin-tone (and woman / man) variants. Network features Gboard has
- * here (sticker/GIF search) are omitted; their tabs are drawn disabled. Geometry measured on the 392.7 dp reference
- * phone, in dp.
+ * emoticon tabs, delete; [ExpressionBar]). Long-press shows the skin-tone (and woman / man) variants. Geometry measured
+ * on the 392.7 dp reference phone, in dp.
  */
 @SuppressLint("ViewConstructor")
-class EmojiPanelView(context: Context, private val d: Dimens, private var colors: KeyboardColors) : View(context) {
+class EmojiPanelView(
+    context: Context,
+    private val d: Dimens,
+    private var colors: KeyboardColors,
+    private val bar: ExpressionBar = ExpressionBar(d, ExpressionTab.EMOJI, emptySet()),
+) : View(context) {
     var listener: EmojiPanelListener? = null
     var recordRecents = true
 
@@ -53,7 +56,7 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
     // Geometry. The panel is the keyboard's height plus 124 dp (Gboard 15.1 and 18.6): header as tall as the
     // keyboard's, a 48 dp bottom bar, the grid in between.
     private val headerH = d.barHeight
-    private val bottomH = d.dp(48f)
+    private val bottomH = bar.height
     private val contentH = d.barHeight + d.bodyHeight() + d.dp(124f) - headerH - bottomH
     // Gboard 18.6 "Emoji size" (85..200 %): bigger emoji in bigger cells, so fewer fit per row (8 at 100 %).
     private val emojiScale = dev.pboard.ime.config.Config.current.emojiScale
@@ -161,7 +164,7 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
         }
         canvas.restore()
         drawHeader(canvas, c)
-        drawBottomBar(canvas, c)
+        bar.draw(canvas, c, contentBottom, width)
         variantPopup?.let { drawVariants(canvas, c, it) }
     }
 
@@ -231,53 +234,6 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
         canvas.restore()
     }
 
-    /** Bottom bar slots: 0 = ABC, 1..4 = the emoji / GIF / sticker / emoticon tabs, 5 = delete. */
-    private fun slotX(i: Int) = when (i) {
-        0 -> d.dp(30.4f)
-        5 -> width - d.dp(34.7f)
-        else -> d.dp(97.5f) + (i - 1) * d.dp(65.5f)
-    }
-
-    private fun drawBottomBar(canvas: Canvas, c: KeyboardColors) {
-        val top = contentBottom
-        fill.color = panelColor(c)
-        canvas.drawRect(0f, top, width.toFloat(), top + bottomH, fill)
-        val cy = top + bottomH / 2f
-        val chip = chipColor(c)
-        // ABC
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, 500, false)
-        textPaint.textSize = d.functionTextSize
-        textPaint.letterSpacing = 0f
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.color = c.hintLabel
-        if (pressedBottom == 0) { fill.color = chip; canvas.drawCircle(slotX(0), cy, chipR * 1.2f, fill) }
-        canvas.drawText("ABC", slotX(0), cy + d.functionTextSize * 0.711f / 2f, textPaint)
-        // Tabs: pills; the emoji tab is selected.
-        val pw = d.dp(30.2f)
-        val ph = d.dp(19.1f)
-        for (i in 1..4) {
-            fill.color = if (i == 1) c.emojiSelected ?: c.primary else chip
-            val x = slotX(i)
-            canvas.drawRoundRect(x - pw, cy - ph, x + pw, cy + ph, ph, ph, fill)
-        }
-        fill.color = c.emojiSelectedIcon ?: c.popupSelectedLabel
-        Icons.draw(canvas, Symbols.EMOJI, d.barIconBox, slotX(1), cy, fill)
-        // Unavailable tabs (network GIF / sticker search, emoticons) are drawn disabled.
-        val disabled = KeyboardTheme.blend(chip, c.hintLabel, 0.3f)
-        fill.color = disabled
-        // GIF, sticker and delete boxes/offsets measured against Gboard 18.6 (tools/icons/score.py).
-        Icons.draw(canvas, Symbols.GIF_BAR, d.m(107f), slotX(2), cy + d.m(0.6f), fill)
-        Icons.draw(canvas, Symbols.STICKER, d.m(72.6f), slotX(3) - d.m(0.5f), cy, fill)
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, 500, false)
-        textPaint.textSize = d.dp(16f)
-        textPaint.color = disabled
-        canvas.drawText(":-)", slotX(4), cy + d.dp(16f) * 0.711f / 2f, textPaint)
-        // Delete
-        if (pressedBottom == 5) { fill.color = chip; canvas.drawCircle(slotX(5), cy, chipR * 1.2f, fill) }
-        fill.color = c.hintLabel
-        Icons.draw(canvas, Symbols.BACKSPACE, d.iconDeleteBox, slotX(5) - d.m(0.6f), cy + d.m(1f), fill)
-    }
-
     // ------------------------------------------------------------------ variants popup
 
     /**
@@ -335,15 +291,9 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
     private var pressedSection: Section? = null
     private var pressedIndex = -1
     private var pressedHeader = -1
-    private var pressedBottom = -1
+    private var barTouch = false
     private val handler = Handler(Looper.getMainLooper())
     private val longPress = Runnable { openVariants() }
-    private val deleteRepeat = object : Runnable {
-        override fun run() {
-            listener?.onEmojiDelete()
-            handler.postDelayed(this, 50)
-        }
-    }
 
     private fun hitEmoji(x: Float, y: Float): Pair<Section, Int>? {
         if (y < contentTop || y > contentBottom) return null
@@ -411,6 +361,12 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) dismissingPopup = false
             return true
         }
+        // The bottom bar takes the whole gesture that starts on it.
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) barTouch = y > contentBottom
+        if (barTouch) {
+            if (e.actionMasked != MotionEvent.ACTION_MOVE) { bar.onTouch(e.actionMasked, x, width, handler); invalidate() }
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 scroller.forceFinished(true)
@@ -428,13 +384,6 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
                         }
                         lastX = x
                     }
-                    y > contentBottom -> {
-                        pressedBottom = (0..5).minByOrNull { abs(slotX(it) - x) } ?: -1
-                        if (pressedBottom == 5) {
-                            listener?.onEmojiDelete()
-                            handler.postDelayed(deleteRepeat, 400)
-                        }
-                    }
                     else -> hitEmoji(x, y)?.let { (s, i) ->
                         pressedSection = s; pressedIndex = i
                         handler.postDelayed(longPress, 300)
@@ -443,7 +392,7 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
                 // Buttons that cannot start a scroll give feedback on touch-down. Emoji cells and category tabs sit in
                 // scrollable areas, so their feedback waits for the tap to complete: a touch that starts a scroll
                 // must not vibrate (bug report: every scroll start buzzed like a key press).
-                if (pressedHeader == -2 || pressedHeader == -3 || pressedBottom != -1) listener?.onEmojiKeyFeedback()
+                if (pressedHeader == -2 || pressedHeader == -3) listener?.onEmojiKeyFeedback()
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
@@ -461,7 +410,7 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
                     if (dragging) { tabScroll = (tabScroll + (lastX - x)).coerceIn(0f, maxTabScroll); lastX = x; invalidate() }
                     return true
                 }
-                if (!dragging && pressedBottom == -1 && pressedHeader == -1 && abs(y - downY) > touchSlop) {
+                if (!dragging && pressedHeader == -1 && abs(y - downY) > touchSlop) {
                     dragging = true
                     handler.removeCallbacks(longPress)
                     pressedSection = null
@@ -475,7 +424,6 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
             }
             MotionEvent.ACTION_UP -> {
                 handler.removeCallbacks(longPress)
-                handler.removeCallbacks(deleteRepeat)
                 val vp = variantPopup
                 when {
                     vp != null -> {
@@ -497,7 +445,6 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
                         scroller.forceFinished(true)
                         scrollY = sections[pressedHeader].top.coerceIn(0f, maxScroll)
                     }
-                    pressedBottom == 0 -> listener?.onEmojiClose()
                     pressedSection != null -> pressedSection?.items?.getOrNull(pressedIndex)?.let {
                         listener?.onEmojiKeyFeedback()
                         commit(it.text)
@@ -507,7 +454,6 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
             }
             MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPress)
-                handler.removeCallbacks(deleteRepeat)
                 variantPopup = null
                 reset()
             }
@@ -519,10 +465,15 @@ class EmojiPanelView(context: Context, private val d: Dimens, private var colors
         pressedSection = null
         pressedIndex = -1
         pressedHeader = -1
-        pressedBottom = -1
         velocity?.recycle()
         velocity = null
         invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        handler.removeCallbacksAndMessages(null)
+        bar.cancel()
     }
 
     private fun commit(emoji: String) {

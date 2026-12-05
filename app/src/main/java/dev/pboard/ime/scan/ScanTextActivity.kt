@@ -41,7 +41,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.res.stringResource
+import dev.pboard.R
 import dev.pboard.ime.rich.RichContent
+import dev.pboard.net.PackDownloads
+import dev.pboard.settings.screens.PackDownloadPanel
 import dev.pboard.settings.ui.PboardSettingsTheme
 import java.io.File
 import kotlin.concurrent.thread
@@ -73,10 +78,15 @@ class ScanTextActivity : ComponentActivity() {
         setContent { PboardSettingsTheme { Screen() } }
         if (savedInstanceState != null) return
         if (!Ocr.available(this)) { phase = Phase.NO_PACK; return }
+        begin()
+    }
+
+    private fun begin() {
         // Debug builds: a test image already in the app's cache (adb run-as) skips the camera.
         intent.getStringExtra(EXTRA_TEST_IMAGE)?.takeIf { isDebuggable() }?.let { read(Uri.fromFile(File(cacheDir, it))); return }
         // Like Gboard, the camera opens straight away; cancelling it leaves the choice screen.
-        if (!startCamera()) phase = Phase.CHOOSE
+        phase = Phase.CHOOSE
+        startCamera()
     }
 
     private fun isDebuggable() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -135,9 +145,18 @@ class ScanTextActivity : ComponentActivity() {
                         }
                     }
                     Phase.NO_PACK -> {
-                        Text("Scan text reads the photo on this device with the pboard scan pack (dev.pboard.pack.scan), " +
-                            "which is not installed. Install it to use Scan text; nothing is downloaded by pboard.")
-                        TextButton(onClick = { finish() }) { Text("Close") }
+                        val dl = remember { PackDownloads.get(this@ScanTextActivity) }
+                        if (dl != null) {
+                            // online build: offer the download here; the camera opens once the pack is ready
+                            PackDownloadPanel(dl, Ocr.PACK, stringResource(R.string.pack_prompt_scan_title),
+                                { size -> getString(R.string.pack_prompt_scan_text, size) },
+                                onReady = { begin() },
+                                onClose = { finish() })
+                        } else {
+                            Text("Scan text reads the photo on this device with the pboard scan pack (dev.pboard.pack.scan), " +
+                                "which is not installed. Install it to use Scan text; nothing is downloaded by pboard.")
+                            TextButton(onClick = { finish() }) { Text("Close") }
+                        }
                     }
                     Phase.FAILED -> {
                         Text("No text found. Try again with the text filling the photo, in good light.")

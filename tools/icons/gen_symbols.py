@@ -89,6 +89,11 @@ ICONS = {
     'MAIL': v('mail', note='clipboard e-mail chip'), 'NUMBERS': v('123', note='clipboard code / number chip'),
     'LOCATION': v('location_on', note='clipboard address chip'), 'MENU': v('menu'), 'ADD': v('add'),
     'ADD_PHOTO': v('add_photo_alternate'), 'IMAGE': v('image'), 'CAMERA': v('photo_camera'),
+    # GIF / sticker / emoticon panels (no Gboard reference for these glyphs)
+    'TRENDING': v('trending_up', note='GIF / sticker panels: trending tab'),
+    'SOUTH_WEST': v('south_west', note='media search: put a suggestion into the search box'),
+    'CLOUD_OFF': v('cloud_off', note='media panels: offline / failed to load'),
+    'SEARCH_OFF': v('search_off', note='media panels: no results'),
 }
 
 OUT = os.path.join(S.REPO, 'app/src/main/java/dev/pboard/ime/view/Symbols.kt')

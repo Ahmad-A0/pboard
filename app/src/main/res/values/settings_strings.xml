@@ -307,7 +307,6 @@
     <string name="crash_reports_delete_confirm">Delete all crash reports?</string>
     <string name="crash_reports_subject">pboard crash reports</string>
     <string name="privacy_statement">Privacy</string>
-    <string name="privacy_statement_summary">pboard has no internet access and no analytics. What you type never leaves this device.</string>
     <string name="licenses">Open source licenses</string>
     <string name="licenses_summary">Licence details for open source software</string>
     <string name="licenses_text">pboard is open source software.\n\nIncludes:\n• AndroidX, Jetpack Compose and Kotlin coroutines — Apache License 2.0\n• Material icons — Apache License 2.0\n• Algorithms ported from the Android Open Source Project LatinIME — Apache License 2.0 (see NOTICE)</string>
@@ -330,6 +329,7 @@
     <string name="toolbar_undo">Undo</string>
     <string name="toolbar_split">Split</string>
     <string name="toolbar_sticker">Stickers</string>
+    <string name="toolbar_gif">GIFs</string>
     <string name="toolbar_translate">Translate</string>
     <string name="toolbar_scan_text">Scan text</string>
     <string name="toolbar_voice">Voice typing</string>

@@ -25,8 +25,9 @@ import kotlin.math.min
 /**
  * The "Translate from" / "Translate to" picker: a centred dialog over a scrim, drawn inside the IME's full-height
  * window (Gboard 18.6 uses a system dialog of the same size: 342 × 680 dp, 28 dp corners, 32 % black scrim, fixed
- * title, 72 dp rows, the current choice and recent ones on top, a short divider, then every other language). pboard
- * lists only languages it has a model for, and ends with "Get more languages" (opens Settings › Translate).
+ * title, 72 dp rows, the current choice and recent ones on top, a short divider, then every other language). The offline
+ * build lists only languages it has a model for, and ends with "Get more languages" (opens Settings › Translate); the
+ * online build lists every language, those still to download with a download mark.
  */
 @SuppressLint("ViewConstructor")
 class LanguagePickerView(
@@ -38,13 +39,15 @@ class LanguagePickerView(
     top: List<LanguageRow>,
     /** Every other language, alphabetical. */
     rest: List<LanguageRow>,
+    /** The final "Get more languages" row (off when the list already offers every language to download). */
+    moreRow: Boolean = true,
     private val onPick: (LanguageRow?) -> Unit,
 ) : View(context) {
     private val items: List<LanguageRow?> = buildList {
         addAll(top)
         if (top.isNotEmpty() && rest.isNotEmpty()) add(null) // divider
         addAll(rest)
-        add(LanguageRow(null, context.getString(dev.pboard.R.string.translate_more_languages)))
+        if (moreRow) add(LanguageRow(null, context.getString(dev.pboard.R.string.translate_more_languages)))
     }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -127,7 +130,14 @@ class LanguagePickerView(
                     if (row.code == null) Icons.draw(canvas, TranslateSymbols.DOWNLOAD, d.m(63f), r.left + d.m(52.5f + 31.5f), r.centerY(), fill)
                     rowPaint.color = fg
                     val tx = r.left + d.m(148f)
-                    val label = TextUtils.ellipsize(row.label, rowPaint, r.right - tx - d.m(42f), TextUtils.TruncateAt.END)
+                    // not downloaded yet (online build): a download mark at the end, the label in the secondary colour
+                    var end = r.right - d.m(42f)
+                    if (row.download) {
+                        fill.color = c.hint
+                        Icons.draw(canvas, TranslateSymbols.DOWNLOAD, d.m(63f), r.right - d.m(52.5f + 31.5f), r.centerY(), fill)
+                        end = r.right - d.m(148f)
+                    }
+                    val label = TextUtils.ellipsize(row.label, rowPaint, end - tx, TextUtils.TruncateAt.END)
                     canvas.drawText(label.toString(), tx, r.centerY() - (fm.ascent + fm.descent) / 2f, rowPaint)
                 }
             }

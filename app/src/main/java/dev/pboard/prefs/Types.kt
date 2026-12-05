@@ -116,3 +116,11 @@ data class KeyboardGeometry(
         }
     }
 }
+
+/** Emojis, Stickers & GIFs › Safe search (online build): the provider's content filter level for GIFs and stickers. */
+enum class MediaContentFilter(override val id: String) : StableId {
+    OFF("off"),
+    LOW("low"),
+    MEDIUM("medium"),
+    HIGH("high"),
+}

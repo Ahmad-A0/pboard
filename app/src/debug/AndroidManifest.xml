@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application>
+    <!-- Debug builds: plain HTTP only to the emulator's host (local pack test server, tools/packs/serve_test_packs.sh). -->
+    <application android:networkSecurityConfig="@xml/debug_network_security">
         <!-- Debug-only fields with various input types for side-by-side comparison with Gboard. -->
         <activity android:name="dev.pboard.debug.FieldsActivity" android:exported="true"
             android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />

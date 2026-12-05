@@ -19,6 +19,7 @@ import org.json.JSONObject
 /**
  * A messaging-style field that accepts images through the platform receive-content API (what keyboards reach with
  * InputConnection.commitContent). Extra `mime` (default: all images) sets the accepted types; "none" accepts none.
+ * Extras `password` (a password field) and `incognito` (IME_FLAG_NO_PERSONALIZED_LEARNING) vary the field.
  * Every received item is decoded (proving the keyboard's URI grant works) and listed;
  * `am broadcast -a dev.pboard.testapp.RICH -p dev.pboard.testapp` returns them as JSON.
  */
@@ -40,6 +41,12 @@ class RichContentActivity : Activity() {
         status = TextView(this).apply { text = "nothing received" }
         image = ImageView(this).apply { adjustViewBounds = true; maxHeight = 400 }
         field = EditText(this).apply { hint = "Message" }
+        if (intent.getBooleanExtra("password", false)) {
+            field.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        if (intent.getBooleanExtra("incognito", false)) {
+            field.imeOptions = field.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
         val mime = intent.getStringExtra("mime") ?: "image/*"
         if (mime != "none") {
             field.setOnReceiveContentListener(mime.split(',').toTypedArray()) { _, payload -> accept(payload) }

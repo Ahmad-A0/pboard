@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Online build only: GIF and sticker search (KLIPY). -->
+<resources>
+    <string name="cat_media_search">GIFs &amp; stickers</string>
+    <string name="media_search">GIF and sticker search</string>
+    <string name="media_search_summary">Searches and the GIFs and stickers you send go to KLIPY, which provides the results</string>
+    <string name="media_safe_search">Safe search</string>
+    <string name="media_filter_off">Off</string>
+    <string name="media_filter_low">Low</string>
+    <string name="media_filter_medium">Medium</string>
+    <string name="media_filter_high">High (strictest)</string>
+    <string name="media_reset">Reset GIF and sticker history</string>
+    <string name="media_reset_summary">Clears recently sent GIFs and stickers and the random ID KLIPY knows this keyboard by</string>
+    <string name="media_reset_confirm">Clear recently sent GIFs and stickers and start a new KLIPY ID?</string>
+    <string name="media_reset_action">Reset</string>
+    <string name="media_reset_done">GIF and sticker history reset</string>
+</resources>

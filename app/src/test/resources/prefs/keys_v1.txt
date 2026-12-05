@@ -85,3 +85,5 @@ vibrate_on_keypress	bool
 vibration_strength	int
 voice_typing	bool
 suggest_contacts	bool
+media_search	bool
+media_content_filter	enum

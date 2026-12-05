@@ -66,6 +66,25 @@ if (releaseMode && releaseKey == null) {
 }
 releaseKey?.let { if (!it.storeFile.isFile) throw GradleException("release keystore not found: ${it.storeFile}") }
 
+// ------------------------------------------------------------------------------------------------ online / offline
+// Two builds from one tree, chosen by -Ppboard.online=true (tools/release.sh builds both):
+//   - offline (default; every dev, bench and conformance tool builds this): no network permission and no network code
+//     at all. Its sources are src/main + src/offline; the permission gate below fails the build if a network
+//     permission appears.
+//   - online ("pboard" on the releases page): src/main + src/online, plus src/online/AndroidManifest.xml (INTERNET,
+//     ACCESS_NETWORK_STATE). Network code lives ONLY under src/online; src/main reaches it through facades that exist
+//     with the same API in both src/online and src/offline (the offline ones report the feature as unavailable).
+//     Only GIF/sticker search (KLIPY) and pack downloads use the network; nothing typed outside the GIF/sticker
+//     search box ever leaves the device.
+// The KLIPY app key comes from env PBOARD_KLIPY_KEY or ~/.config/pboard/klipy.key and is never committed. Without
+// one, an online build still builds and its GIF/sticker search reports itself as unavailable.
+val online = providers.gradleProperty("pboard.online").map(String::toBoolean).getOrElse(false)
+val klipyKey: String = if (!online) "" else
+    System.getenv("PBOARD_KLIPY_KEY")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: File(System.getProperty("user.home"), ".config/pboard/klipy.key").takeIf { it.isFile }?.readText()?.trim()
+        ?: ""
+if (online && klipyKey.isEmpty()) logger.warn("pboard: online build without a KLIPY key (GIF/sticker search disabled)")
+
 android {
     namespace = "dev.pboard"
     compileSdk = 37
@@ -77,7 +96,13 @@ android {
         versionName = gitVersionName + if (releaseMode && releaseKey == null) "+debugsigned" else ""
         // Benchmark idle probe (dev.pboard.ime.bench.BenchProbe): compiled out everywhere but `bench`.
         buildConfigField("boolean", "BENCH_PROBE", "false")
+        buildConfigField("boolean", "ONLINE", online.toString())
+        buildConfigField("String", "KLIPY_KEY", "\"$klipyKey\"")
     }
+    // Kotlin sources too: with AGP 9's built-in Kotlin, java.srcDir alone does not reach the Kotlin compiler.
+    sourceSets.getByName("main").java.srcDir(if (online) "src/online/java" else "src/offline/java")
+    sourceSets.getByName("main").kotlin.srcDir(if (online) "src/online/java" else "src/offline/java")
+    sourceSets.getByName("main").res.srcDir(if (online) "src/online/res" else "src/offline/res")
     signingConfigs {
         if (releaseKey != null) create("release") {
             storeFile = releaseKey.storeFile
@@ -157,6 +182,9 @@ val allowedPermissions = listOf(
     "android.permission.RECORD_AUDIO",
     "android.permission.READ_CONTACTS",
 )
+// The online build may also use the network (GIF/sticker search, pack downloads) and see whether it is metered
+// (downloads can wait for Wi-Fi). Every other radio/location permission stays forbidden there too.
+val onlinePermissions = listOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE")
 
 abstract class CheckManifestPermissions : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val manifest: RegularFileProperty
@@ -189,12 +217,13 @@ abstract class CheckManifestPermissions : DefaultTask() {
 
 androidComponents {
     onVariants { variant ->
+        if (online) variant.sources.manifests.addStaticManifestFile("src/online/AndroidManifest.xml")
         val cap = variant.name.replaceFirstChar(Char::uppercase)
         val gate = tasks.register<CheckManifestPermissions>("check${cap}ManifestPermissions") {
             manifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
             applicationId.set(variant.applicationId)
-            forbidden.set(forbiddenPermissions)
-            allowed.set(allowedPermissions)
+            forbidden.set(if (online) forbiddenPermissions - onlinePermissions.toSet() else forbiddenPermissions)
+            allowed.set(if (online) allowedPermissions + onlinePermissions else allowedPermissions)
             report.set(layout.buildDirectory.file("reports/permissions/${variant.name}.txt"))
         }
         tasks.configureEach { if (name == "package$cap" || name == "check") dependsOn(gate) }

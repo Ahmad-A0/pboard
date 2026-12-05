@@ -663,6 +663,9 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
                 // The language switch only changes which language is active: load it, no view rebuild.
                 applyActiveLanguage()
                 if (key == Prefs.activeLanguage.key) return@collect
+                // Translate's remembered languages are its own state, not keyboard settings: a rebuild would close
+                // the bar the user is choosing them in.
+                if (key in translateStateKeys) return@collect
                 clipboard.enabled = cfg.clipboardHistory
                 clipboard.retentionMs = cfg.clipboardRetentionHours * 3_600_000L
                 val clear = cfg.learnedDataClearRequest
@@ -677,6 +680,9 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
     }
 
     private val rebuildRunnable = Runnable { Config.notifyChanged() }
+
+    private val translateStateKeys = setOf(
+        Prefs.translateTarget.key, Prefs.translateRecentSources.key, Prefs.translateRecentTargets.key)
 
     private fun clearLearnedData() {
         val ctx = applicationContext
@@ -975,15 +981,15 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
             // Landscape (Gboard): the wider bar shows one more item, the first one from the "more" panel.
             if (dims.landscape && pinned.size >= dev.pboard.ime.toolbar.ToolbarItem.BAR_CAPACITY) {
                 val extra = ToolbarLayout.load(PboardPrefs.get(this)).panel.firstOrNull {
-                    it.availability == dev.pboard.ime.toolbar.ToolbarItem.Availability.ALWAYS &&
-                        it.isOffered(largeScreen = false, Config.current.voiceTyping)
+                    it.isOffered(largeScreen = false, Config.current.voiceTyping)
                 }
                 if (extra != null) pinned + extra.id else pinned
             } else pinned
         }
         bar?.powerKey = Config.current.toolbarPowerKey
         bar?.disabledItems = buildSet {
-            if (!editor.acceptsImages) { add(ToolbarItems.STICKER); add(ToolbarItems.GIF) }
+            if (!editor.acceptsImages || editor.isPassword) add(ToolbarItems.STICKER)
+            if (!gifAvailable()) add(ToolbarItems.GIF)
             if (!editor.voiceAllowed) add(ToolbarItems.VOICE)
             if (editor.isPassword) add(ToolbarItems.TRANSLATE) // never translate (or show) password text
         }
@@ -1076,15 +1082,269 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
     private var clipboardView: ClipboardPanelView? = null
     private lateinit var clipboard: ClipboardHistory
 
+    // ------------------------------------------------------------------ expression panels (emoji, GIF, sticker, :-))
+
+    private var emoticonView: dev.pboard.ime.emoji.EmoticonPanelView? = null
+
+    /** Tabs of the expression bar this field can use: images only where the app takes them, never in passwords. */
+    private fun expressionTabs(): Set<dev.pboard.ime.emoji.ExpressionTab> = buildSet {
+        add(dev.pboard.ime.emoji.ExpressionTab.EMOJI)
+        add(dev.pboard.ime.emoji.ExpressionTab.EMOTICON)
+        if (editor.acceptsImages && !editor.isPassword) add(dev.pboard.ime.emoji.ExpressionTab.STICKER)
+        if (gifAvailable()) add(dev.pboard.ime.emoji.ExpressionTab.GIF)
+    }
+
+    /** GIF search can run here: online build with a key, the setting on, and a field that takes GIF or WebP. */
+    private fun gifAvailable(): Boolean {
+        if (!mediaSearchOn() || editor.isPassword) return false
+        val info = editor.info
+        return dev.pboard.ime.rich.RichContent.accepts(info, "image/gif") || dev.pboard.ime.rich.RichContent.accepts(info, "image/webp")
+    }
+
+    /** GIF / sticker search exists in this build and is switched on (Settings › Emojis, Stickers & GIFs). */
+    private fun mediaSearchOn(): Boolean =
+        dev.pboard.net.MediaSearch.available && PboardPrefs.get(this)[dev.pboard.prefs.Prefs.mediaSearch]
+
+    // GIF / sticker search (online build). One loader (in-memory previews) while any media panel is open.
+    private val mediaSource: dev.pboard.ime.media.MediaSource? by lazy { dev.pboard.net.MediaSearch.source(this) }
+    private val mediaExecutor by lazy { java.util.concurrent.Executors.newFixedThreadPool(2) }
+    private var mediaLoader: dev.pboard.ime.media.MediaLoader? = null
+    private var gifView: dev.pboard.ime.media.GifPanelView? = null
+    private var mediaSearchView: dev.pboard.ime.media.MediaSearchView? = null
+    private var mediaSearchKind: dev.pboard.ime.media.MediaKind? = null
+    private var autocompleteTask: Runnable? = null
+
+    private fun loader(source: dev.pboard.ime.media.MediaSource) = mediaLoader
+        ?: dev.pboard.ime.media.MediaLoader(source) {
+            gifView?.invalidate(); stickerView?.invalidate()
+        }.also { mediaLoader = it }
+
+    /** All media panels gone: stop loading and free the previews. */
+    private fun releaseMedia() {
+        mediaLoader?.close()
+        mediaLoader = null
+    }
+
+    private fun expressionBar(tab: dev.pboard.ime.emoji.ExpressionTab) =
+        dev.pboard.ime.emoji.ExpressionBar(dims, tab, expressionTabs()).apply {
+            listener = object : dev.pboard.ime.emoji.ExpressionBarListener {
+                override fun onExpressionClose() = restoreKeyboard()
+                override fun onExpressionTab(tab: dev.pboard.ime.emoji.ExpressionTab) = openExpression(tab)
+                override fun onExpressionDelete() = controller.onDelete(false)
+                override fun onExpressionFeedback() { root?.let { feedback.keyDown(it, 0) } }
+            }
+        }
+
+    private fun openExpression(tab: dev.pboard.ime.emoji.ExpressionTab) {
+        when (tab) {
+            dev.pboard.ime.emoji.ExpressionTab.EMOJI -> openEmoji()
+            dev.pboard.ime.emoji.ExpressionTab.GIF -> openGifs()
+            dev.pboard.ime.emoji.ExpressionTab.STICKER -> openStickers()
+            dev.pboard.ime.emoji.ExpressionTab.EMOTICON -> openEmoticons()
+        }
+    }
+
+    /** Forgets the expression panel views before another one takes the keyboard area. */
+    private fun dropExpressionViews() {
+        emojiView = null
+        stickerView = null
+        emoticonView = null
+        gifView = null
+    }
+
+    /**
+     * The GIF tab / toolbar item (online build): KLIPY trending, categories and recents, or the results for [query].
+     * Fields that cannot take GIFs never get here (the tab is disabled, the toolbar item says so).
+     */
+    override fun openGifs() = openGifs(null)
+
+    private fun openGifs(query: String?) {
+        if (translate != null) closeTranslate()
+        val r = root ?: return
+        val source = mediaSource ?: return
+        if (!gifAvailable()) {
+            android.widget.Toast.makeText(this, if (!mediaSearchOn()) "GIF search is off in Settings" else "This app doesn't support GIFs here",
+                android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val colors = KeyboardTheme.colors(this)
+        dropExpressionViews()
+        val kind = dev.pboard.ime.media.MediaKind.GIF
+        val v = dev.pboard.ime.media.GifPanelView(this, dims, colors, expressionBar(dev.pboard.ime.emoji.ExpressionTab.GIF),
+            dev.pboard.ime.media.MediaFeeds(source, mediaExecutor, kind), loader(source),
+            dev.pboard.ime.media.MediaRecents.load(this, kind), query)
+        v.listener = object : dev.pboard.ime.media.GifPanelListener {
+            override fun onGifSend(item: dev.pboard.ime.media.MediaItem, query: String?) = sendMedia(item, query)
+            override fun onGifSearch() = openMediaSearch(kind)
+            override fun onGifClearQuery() = openGifs(null)
+            override fun onGifClose() = restoreKeyboard()
+            override fun onGifFeedback() { gifView?.let { feedback.keyDown(it, 0) } }
+        }
+        gifView = v
+        keyboardView?.cancelAllTrackers()
+        r.setPanelContent(v)
+        r.bandColor = colors.emojiBackground
+    }
+
+    /**
+     * Sends a GIF / sticker from search: download the file the field takes into a temporary app-private file, commit it
+     * with the media URL as link, fire the provider's share trigger and remember it (neither in incognito fields).
+     */
+    private fun sendMedia(item: dev.pboard.ime.media.MediaItem, query: String?) {
+        val source = mediaSource ?: return
+        val info = currentInputEditorInfo
+        val mimes = info?.contentMimeTypes?.toList().orEmpty()
+        val record = !editor.incognito
+        val ctx = applicationContext
+        mediaExecutor.execute {
+            val prepared = runCatching { dev.pboard.ime.media.MediaSender.prepare(ctx, source, item, mimes) }
+            main.post {
+                val p = prepared.getOrNull()
+                val ok = p != null && currentInputEditorInfo?.fieldId == info?.fieldId &&
+                    dev.pboard.ime.rich.RichContent.commit(this@PboardIme, currentInputConnection, currentInputEditorInfo, p.file, p.mime,
+                        item.title.ifEmpty { if (item.kind == dev.pboard.ime.media.MediaKind.GIF) "GIF" else "Sticker" },
+                        android.net.Uri.parse(p.rendition.url))
+                if (ok) {
+                    // Incognito fields: no recents and no share signal (it carries the query) to the provider.
+                    if (record) {
+                        dev.pboard.ime.media.MediaRecents.add(ctx, item)
+                        mediaExecutor.execute { source.shared(item, query) }
+                    }
+                } else {
+                    val msg = when {
+                        prepared.isFailure -> "Couldn't send. Check your connection and try again."
+                        item.kind == dev.pboard.ime.media.MediaKind.GIF -> "This app doesn't support GIFs here"
+                        else -> "This app doesn't accept stickers here"
+                    }
+                    android.widget.Toast.makeText(this@PboardIme, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    /**
+     * GIF / sticker search (Gboard's "Search Tenor" card, here KLIPY): the card above the toolbar and the letters
+     * page; the query is typed with the keyboard, suggestions come from KLIPY's autocomplete (popular categories while
+     * empty); the search key or a suggestion runs the search and shows the results in the panel.
+     */
+    private fun openMediaSearch(kind: dev.pboard.ime.media.MediaKind) {
+        val r = root ?: return
+        val bar = topBar ?: return
+        val kv = keyboardView ?: return
+        val source = mediaSource ?: return
+        controller.finishInput()
+        val view = dev.pboard.ime.media.MediaSearchView(this, dims, KeyboardTheme.colors(this),
+            if (kind == dev.pboard.ime.media.MediaKind.GIF) "Search KLIPY" else "Search KLIPY stickers")
+        val conn = EmojiSearchConnection(kv, onAction = { submitMediaSearch() }) { q -> updateMediaSearch(q) }
+        view.listener = object : dev.pboard.ime.media.MediaSearchListener {
+            override fun onMediaSearch(query: String) = runMediaSearch(query)
+            override fun onMediaFill(query: String) {
+                controller.finishInput()
+                conn.clear()
+                conn.commitText("$query ", 1)
+                controller.startInput(editor, conn.query.length, conn.query.length, true, imeInternal = true)
+            }
+            override fun onMediaSearchClose() {
+                closeEmojiSearch()
+                if (kind == dev.pboard.ime.media.MediaKind.GIF) openGifs(null) else openStickers()
+            }
+            override fun onMediaSearchClear() {
+                controller.finishInput()
+                conn.clear()
+                controller.startInput(editor, 0, 0, true, imeInternal = true)
+            }
+            override fun onMediaSearchFeedback() { mediaSearchView?.let { feedback.keyDown(it, 0) } }
+        }
+        dropExpressionViews()
+        appEditor = editor
+        searchConnection = conn
+        mediaSearchView = view
+        mediaSearchKind = kind
+        val info = EditorInfo().apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            packageName = this@PboardIme.packageName
+        }
+        editor = EditorState(info, internal = true)
+        built.clear()
+        kv.cancelAllTrackers()
+        r.setPanelContent(view, bar, kv)
+        controller.startInput(editor, 0, 0, false)
+        showPage(Page.LETTERS)
+        controller.updateShift(force = true)
+        // Popular searches while the box is empty: the provider's first categories (cached for an hour).
+        dev.pboard.ime.media.MediaFeeds(source, mediaExecutor, kind).categories { cats ->
+            if (mediaSearchView === view && searchConnection?.query.isNullOrEmpty()) view.show("", cats.map { it.query.replaceFirstChar { c -> c.titlecase() } })
+        }
+        view.show("", emptyList())
+    }
+
+    /** Autocomplete for the typed query, 300 ms after the last keystroke (each lookup is one API call). */
+    private fun updateMediaSearch(q: String) {
+        val v = mediaSearchView ?: return
+        val source = mediaSource ?: return
+        autocompleteTask?.let { main.removeCallbacks(it) }
+        v.show(q, emptyList())
+        if (q.isBlank()) {
+            dev.pboard.ime.media.MediaFeeds(source, mediaExecutor, mediaSearchKind ?: dev.pboard.ime.media.MediaKind.GIF).categories { cats ->
+                if (mediaSearchView === v && searchConnection?.query.isNullOrBlank()) v.show("", cats.map { it.query.replaceFirstChar { c -> c.titlecase() } })
+            }
+            return
+        }
+        val task = Runnable {
+            mediaExecutor.execute {
+                val res = runCatching { source.autocomplete(q, 8) }.getOrDefault(emptyList())
+                main.post { if (mediaSearchView === v && searchConnection?.query == q) v.show(q, res) }
+            }
+        }
+        autocompleteTask = task
+        main.postDelayed(task, 300)
+    }
+
+    private fun submitMediaSearch() {
+        val q = searchConnection?.query?.trim().orEmpty()
+        if (q.isNotEmpty()) runMediaSearch(q)
+    }
+
+    private fun runMediaSearch(query: String) {
+        val kind = mediaSearchKind ?: return
+        autocompleteTask?.let { main.removeCallbacks(it) }
+        closeEmojiSearch()
+        if (kind == dev.pboard.ime.media.MediaKind.GIF) openGifs(query.trim()) else openStickers(query.trim())
+    }
+
+    /** The ":-)" tab: text emoticons and kaomoji (no network; both builds). */
+    private fun openEmoticons() {
+        if (translate != null) closeTranslate()
+        val r = root ?: return
+        val colors = KeyboardTheme.colors(this)
+        dropExpressionViews()
+        val record = !editor.incognito
+        val v = dev.pboard.ime.emoji.EmoticonPanelView(this, dims, colors, expressionBar(dev.pboard.ime.emoji.ExpressionTab.EMOTICON),
+            dev.pboard.ime.emoji.EmoticonData.categories, dev.pboard.ime.emoji.EmoticonData.recents(this))
+        v.listener = object : dev.pboard.ime.emoji.EmoticonPanelListener {
+            override fun onEmoticon(text: String) {
+                controller.insertText(text)
+                if (record) dev.pboard.ime.emoji.EmoticonData.addRecent(this@PboardIme, text)
+            }
+            override fun onEmoticonClose() = restoreKeyboard()
+            override fun onEmoticonFeedback() { emoticonView?.let { feedback.keyDown(it, 0) } }
+        }
+        emoticonView = v
+        keyboardView?.cancelAllTrackers()
+        r.setPanelContent(v)
+        r.bandColor = colors.emojiBackground
+    }
+
     override fun openEmoji() {
         if (translate != null) closeTranslate()
         val r = root ?: return
         val colors = KeyboardTheme.colors(this)
-        val v = EmojiPanelView(this, dims, colors).apply {
+        dropExpressionViews()
+        val v = EmojiPanelView(this, dims, colors, expressionBar(dev.pboard.ime.emoji.ExpressionTab.EMOJI)).apply {
             recordRecents = !editor.incognito
             listener = object : EmojiPanelListener {
                 override fun onEmoji(emoji: String) = controller.insertText(emoji)
-                override fun onEmojiDelete() = controller.onDelete(false)
                 override fun onEmojiClose() = restoreKeyboard()
                 override fun onEmojiSearch() = openEmojiSearch()
                 override fun onEmojiKeyFeedback() { emojiView?.let { feedback.keyDown(it, 0) } }
@@ -1121,7 +1381,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         val kv = keyboardView ?: return
         controller.finishInput()
         val view = EmojiSearchView(this, dims, KeyboardTheme.colors(this))
-        val conn = EmojiSearchConnection(kv) { q -> updateEmojiSearch(q) }
+        val conn = EmojiSearchConnection(kv, onChange = { q -> updateEmojiSearch(q) })
         view.listener = object : EmojiSearchListener {
             override fun onSearchEmoji(emoji: String) {
                 currentInputConnection?.commitText(emoji, 1)
@@ -1181,6 +1441,10 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         if (searchConnection == null) return
         searchConnection = null
         emojiSearchView = null
+        mediaSearchView = null
+        mediaSearchKind = null
+        autocompleteTask?.let { main.removeCallbacks(it) }
+        autocompleteTask = null
         editor = appEditor ?: EditorState(currentInputEditorInfo)
         appEditor = null
     }
@@ -1294,11 +1558,23 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
     private var stickerView: dev.pboard.ime.rich.StickerPanelView? = null
 
     /** Toolbar "Stickers": the user's own stickers, sent with commitContent where the app accepts images. */
-    override fun openStickers() {
+    override fun openStickers() = openStickers(null)
+
+    /**
+     * The sticker panel; online build with search on: plus a search chip and a KLIPY tab, or KLIPY's results for
+     * [query].
+     */
+    private fun openStickers(query: String?) {
         val r = root ?: return
         val colors = KeyboardTheme.colors(this)
         val store = dev.pboard.ime.rich.StickerStore(this)
-        val v = dev.pboard.ime.rich.StickerPanelView(this, dims, colors)
+        if (translate != null) closeTranslate()
+        dropExpressionViews()
+        val source = mediaSource?.takeIf { mediaSearchOn() && !editor.isPassword }
+        val remote = source?.let {
+            dev.pboard.ime.rich.RemoteStickers(dev.pboard.ime.media.MediaFeeds(it, mediaExecutor, dev.pboard.ime.media.MediaKind.STICKER), loader(it), query)
+        }
+        val v = dev.pboard.ime.rich.StickerPanelView(this, dims, colors, expressionBar(dev.pboard.ime.emoji.ExpressionTab.STICKER), remote)
         fun reload() = worker.execute {
             val recents = store.recents()
             val packs = store.packs()
@@ -1318,8 +1594,10 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
                 startActivity(Intent(this@PboardIme, dev.pboard.ime.rich.StickerImportActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             override fun onStickerClose() = restoreKeyboard()
-            override fun onStickerEmoji() { restoreKeyboard(); openEmoji() }
-            override fun onStickerDelete() = controller.onDelete(false)
+            override fun onRemoteSticker(item: dev.pboard.ime.media.MediaItem, query: String?) = sendMedia(item, query)
+            override fun onStickerSearch() = openMediaSearch(dev.pboard.ime.media.MediaKind.STICKER)
+            override fun onStickerClearQuery() = openStickers(null)
+            override fun onStickerFeedback() { stickerView?.let { feedback.keyDown(it, 0) } }
         }
         stickerView = v
         reload()
@@ -1330,8 +1608,9 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
 
     /** Toolbar "Scan text": the scan screen; its text comes back through ScanResult when this field reopens. */
     override fun openScanText() {
-        if (!dev.pboard.ime.scan.Ocr.available(this)) {
-            // The OCR engine and model ship in the separately installed scan pack (dev.pboard.pack.scan).
+        // The OCR engine and model ship in the separate scan pack (dev.pboard.pack.scan); the online build offers to
+        // download it on the scan screen.
+        if (!dev.pboard.ime.scan.Ocr.available(this) && !dev.pboard.net.PackDownloads.AVAILABLE) {
             android.widget.Toast.makeText(this, "Scan text needs the pboard scan pack", android.widget.Toast.LENGTH_LONG).show()
             return
         }
@@ -1341,18 +1620,20 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
     /** Whether anything other than the keys is showing in the keyboard area. */
     private fun anyPanelOpen(): Boolean =
         toolbarPanel != null || textEditingPanel != null || emojiView != null || clipboardView != null ||
-            stickerView != null || root?.resizeView != null || searchConnection != null || voicePanel != null
+            stickerView != null || emoticonView != null || gifView != null || root?.resizeView != null ||
+            searchConnection != null || voicePanel != null || packPrompt != null
 
     private fun restoreKeyboard() {
         if (searchConnection != null) closeEmojiSearch()
         if (translate != null) closeTranslate()
         if (voicePanel != null) dropVoice()
+        packPrompt = null
         val r = root ?: return
         val bar = topBar ?: return
         val kv = keyboardView ?: return
-        emojiView = null
+        dropExpressionViews()
+        releaseMedia()
         clipboardView = null
-        stickerView = null
         toolbarPanel = null
         textEditingPanel = null
         r.resizeView = null
@@ -1377,6 +1658,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
             controller.onToolbarItem(id)
         }
         panel.dragHost = this
+        panel.disabled = bar.disabledItems
         toolbarPanel = panel
         kv.cancelAllTrackers()
         bar.expanded = true
@@ -1565,6 +1847,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
     override fun sendKey(keyCode: Int) = sendDownUpKeyEvents(keyCode)
 
     override fun performEditorAction(action: Int) {
+        if (mediaSearchView != null) { submitMediaSearch(); return }
         if (searchConnection != null) return
         translate?.let { it.connection.performEditorAction(action); return }
         currentInputConnection?.performEditorAction(action)
@@ -1580,6 +1863,8 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
     override fun startVoiceInput() {
         if (!Config.current.voiceTyping) return // Settings › Voice typing off: no mic anywhere (Alt+D included)
         if (dev.pboard.ime.voice.VoicePack.available(this)) { openVoice(); return }
+        // Online build: offer to download the voice pack, in place of the keys.
+        if (dev.pboard.net.PackDownloads.AVAILABLE) { if (editor.voiceAllowed) openVoiceDownload(); return }
         val imm = getSystemService(InputMethodManager::class.java) ?: return
         for (imi in imm.enabledInputMethodList) {
             if (imi.packageName == packageName) continue
@@ -1599,8 +1884,39 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
     /** The mic key asked for the microphone permission: start listening when the keyboard is next shown. */
     private var voicePending = false
 
-    /** Opens the voice panel and starts listening; first asks for the microphone if it was never granted. */
-    private fun openVoice(wav: java.io.File? = null) {
+    /** The download prompt shown in place of the keys (online build: mic without the voice pack). */
+    private var packPrompt: android.view.View? = null
+
+    /**
+     * Online build, mic key without the voice pack: "Download voice typing?" with its size in place of the keys,
+     * then the download's progress; when the pack is ready the voice panel opens ("Tap to speak").
+     */
+    private fun openVoiceDownload() {
+        val dl = dev.pboard.net.PackDownloads.get(this) ?: return
+        if (translate != null) closeTranslate()
+        val r = root ?: return
+        val bar = topBar ?: return
+        val kv = keyboardView ?: return
+        if (anyPanelOpen()) restoreKeyboard()
+        lateinit var prompt: dev.pboard.ime.packs.PackPromptView
+        prompt = dev.pboard.ime.packs.PackPromptView(
+            this, dims, dev.pboard.ime.packs.PackPromptView.keyboardStyle(KeyboardTheme.colors(this)), dl,
+            dev.pboard.ime.voice.VoicePack.PACK, getString(dev.pboard.R.string.pack_prompt_voice_title),
+            { size -> if (size == null) getString(dev.pboard.R.string.pack_prompt_voice_checking) else getString(dev.pboard.R.string.pack_prompt_voice_text, size) },
+            card = false, height = keysHeight(kv),
+            onReady = { if (packPrompt === prompt) { restoreKeyboard(); openVoice(listen = false) } },
+            onClose = { if (packPrompt === prompt) restoreKeyboard() },
+        )
+        packPrompt = prompt
+        kv.cancelAllTrackers()
+        r.setPanelContent(bar, prompt)
+    }
+
+    /**
+     * Opens the voice panel and starts listening; first asks for the microphone if it was never granted. With
+     * [listen] false (a voice pack just finished downloading) the panel waits for a tap on the mic ("Tap to speak").
+     */
+    private fun openVoice(wav: java.io.File? = null, listen: Boolean = true) {
         if (!editor.voiceAllowed) return
         if (wav == null && !dev.pboard.ime.voice.VoicePermissionActivity.granted(this)) {
             voicePending = true
@@ -1627,7 +1943,7 @@ class PboardIme : InputMethodService(), KeyboardHost, dev.pboard.ime.view.Toolba
         voicePanel = panel
         kv.cancelAllTrackers()
         r.setPanelContent(bar, panel)
-        startVoiceSession(panel, wav)
+        if (listen) startVoiceSession(panel, wav) else panel.state = dev.pboard.ime.voice.VoicePanelView.State.STOPPED
     }
 
     private fun startVoiceSession(panel: dev.pboard.ime.voice.VoicePanelView, wav: java.io.File?) {

@@ -65,7 +65,7 @@ class PrefsKeyboardConfig(context: Context) : KeyboardConfig {
     override val pkSuggestions get() = prefs[Prefs.pkSuggestions]
     override val toolbarItems: List<String>
         get() = ToolbarLayout.load(prefs).pinned
-            .filter { it.availability == ToolbarItem.Availability.ALWAYS && it.isOffered(largeScreen = false, voiceTyping) }
+            .filter { it.isOffered(largeScreen = false, voiceTyping) }
             .map { it.id }
     override val toolbarPowerKey: String?
         get() = ToolbarLayout.load(prefs).powerKey?.takeIf { it.isOffered(largeScreen = true, voiceTyping) }?.id

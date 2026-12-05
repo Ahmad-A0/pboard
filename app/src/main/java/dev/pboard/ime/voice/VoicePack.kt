@@ -1,17 +1,17 @@
 package dev.pboard.ime.voice
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.content.res.AssetManager
 import dalvik.system.PathClassLoader
-import java.io.File
+import dev.pboard.packs.PackHandle
+import dev.pboard.packs.PackSource
 import java.lang.reflect.Method
 
 /**
  * Voice typing's speech recogniser lives in the separately installed voice pack (dev.pboard.pack.voice.en, module
  * :voicepack): the engine chosen in docs/voice-eval.md (X-ASR 480 ms streaming transducer on sherpa-onnx), ~200 MB, so
- * pboard itself carries no speech code or model and needs no network to get one.
+ * pboard itself carries no speech code or model. The pack is either installed as an app, or (online build) downloaded
+ * into pboard's own storage (dev.pboard.packs).
  *
  * As with the scan pack (dev.pboard.ime.scan.Ocr), the pack is used only when it is signed with pboard's own key; its
  * engine is loaded with a class loader of its own (parent: the framework) and called by reflection with arrays, strings
@@ -25,27 +25,24 @@ object VoicePack {
      */
     const val ACCURATE_PACK = "dev.pboard.pack.voice.en.accurate"
     private const val ENGINE = "dev.pboard.pack.voice.VoiceEngine"
+    /** The engine's JNI library: a copy without it for this device's ABI is not usable. */
+    private const val ENGINE_LIB = "libsherpa-onnx-jni.so"
     /** Oldest engine API this pboard works with; the final pass needs [FINAL_API]. */
     private const val MIN_API = 1
     private const val FINAL_API = 2
 
-    /** The installed pack, if it is pboard's (same signing key) and has code for this device's ABI. */
-    fun pack(context: Context): ApplicationInfo? {
-        val pm = context.packageManager
-        val ai = runCatching { pm.getApplicationInfo(PACK, 0) }.getOrNull() ?: return null
-        if (pm.checkSignatures(context.packageName, PACK) != PackageManager.SIGNATURE_MATCH) return null
-        val libs = ai.nativeLibraryDir?.let { File(it) } ?: return null
-        return ai.takeIf { File(libs, "libsherpa-onnx-jni.so").isFile }
-    }
+    /**
+     * The voice pack, if present (installed pack app signed with pboard's key, or downloaded by the online build and
+     * verified, [PackSource]) with native code for this device's ABI.
+     */
+    fun pack(context: Context): PackHandle? = PackSource.resolve(context, PACK, ENGINE_LIB)
 
     fun available(context: Context): Boolean = pack(context) != null
 
-    /** The accurate pack, if installed and signed with pboard's key. */
-    fun accurate(context: Context): Boolean {
-        val pm = context.packageManager
-        if (runCatching { pm.getApplicationInfo(ACCURATE_PACK, 0) }.getOrNull() == null) return false
-        return pm.checkSignatures(context.packageName, ACCURATE_PACK) == PackageManager.SIGNATURE_MATCH
-    }
+    /** The accurate pack, if present (installed or downloaded, signed with pboard's key). */
+    fun accurate(context: Context): Boolean = accuratePack(context) != null
+
+    private fun accuratePack(context: Context): PackHandle? = PackSource.resolve(context, ACCURATE_PACK)
 
     /** The pack's engine (reflection handles; the native model is loaded by [Engine.load]). */
     class Engine internal constructor(cls: Class<*>, private val assets: AssetManager, api: Int,
@@ -81,28 +78,24 @@ object VoicePack {
             if (hasFinal) decodeFinal!!.invoke(null, samples, n) as String else ""
     }
 
-    @Volatile private var engine: Pair<Long, Engine>? = null
-    /** The engine class per voice-pack install: its native library can be opened by one class loader only. */
-    private var engineClass: Pair<Long, Class<*>>? = null
+    @Volatile private var engine: Pair<String, Engine>? = null
+    /** The engine class per voice-pack copy: its native library can be opened by one class loader only. */
+    private var engineClass: Pair<String, Class<*>>? = null
 
-    /** The engine of the installed pack (cached per install of the voice pack and of the accurate pack). */
+    /** The engine of the voice pack (cached per copy of the voice pack and of the accurate pack). */
     @Synchronized
     fun engine(context: Context): Engine {
-        val ai = pack(context) ?: error("voice pack not installed")
-        val pm = context.packageManager
-        val acc = accurate(context)
-        val packStamp = runCatching { pm.getPackageInfo(PACK, 0).lastUpdateTime }.getOrDefault(0L)
-        val stamp = packStamp * 31 +
-            (if (acc) runCatching { pm.getPackageInfo(ACCURATE_PACK, 0).lastUpdateTime }.getOrDefault(1L) else 0L)
+        val pack = pack(context) ?: error("voice pack not installed")
+        val acc = accuratePack(context)
+        val stamp = pack.stamp + "|" + (acc?.stamp ?: "")
         engine?.let { (s, e) -> if (s == stamp) return e }
-        val cls = engineClass?.takeIf { it.first == packStamp }?.second ?: run {
-            val loader = PathClassLoader(ai.sourceDir, ai.nativeLibraryDir, ClassLoader.getSystemClassLoader())
-            loader.loadClass(ENGINE).also { engineClass = packStamp to it }
+        val cls = engineClass?.takeIf { it.first == pack.stamp }?.second ?: run {
+            val loader = PathClassLoader(pack.apkPath, pack.libDir, ClassLoader.getSystemClassLoader())
+            loader.loadClass(ENGINE).also { engineClass = pack.stamp to it }
         }
         val api = cls.getField("API").getInt(null)
         check(api >= MIN_API) { "voice pack API $api, expected $MIN_API or later" }
-        val finalAssets = if (acc) context.createPackageContext(ACCURATE_PACK, 0).assets else null
-        val e = Engine(cls, context.createPackageContext(PACK, 0).assets, api, finalAssets)
+        val e = Engine(cls, pack.assets, api, acc?.assets)
         engine = stamp to e
         return e
     }

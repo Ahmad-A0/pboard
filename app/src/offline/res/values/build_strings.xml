@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings that differ between the offline build (this file) and the online build (src/online/res). -->
+<resources>
+    <string name="privacy_statement_summary">pboard has no internet access and no analytics. What you type never leaves this device.</string>
+    <string name="translate_settings_intro">Translation runs on this device. pboard has no internet access, so translation languages come as separately installed language packs: install a pack app, or import a pack file (.zip).</string>
+</resources>

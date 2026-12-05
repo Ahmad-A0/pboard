@@ -4,9 +4,10 @@ import dev.pboard.translate.TranslateFormatException
 
 /**
  * Minimal JSON reader for pack manifests (objects, arrays, strings, numbers, booleans, null). Produces Map / List /
- * String / Double / Boolean / null. Strict: rejects trailing garbage, limits nesting depth.
+ * String / Double / Boolean / null. Strict: rejects trailing garbage, limits nesting depth. Also reads the app's pack
+ * download index (dev.pboard.packs.PackIndex).
  */
-internal class Json private constructor(private val s: String) {
+class Json private constructor(private val s: String) {
     private var p = 0
 
     companion object {

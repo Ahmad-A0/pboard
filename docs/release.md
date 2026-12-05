@@ -1,7 +1,15 @@
 # Releases, signing, versioning and updates
 
-pboard has no network permission and never will (the build fails if one appears, see "Build checks"). Updates
-therefore reach a phone through an external updater app or adb; pboard itself is never involved.
+Every release has two builds of one app (same package, same key, so a phone can move between them either way):
+
+- **online** (`pboard-<versionName>.apk`, `-Ppboard.online=true`): GIF/sticker search (KLIPY) and in-app pack
+  downloads. INTERNET + ACCESS_NETWORK_STATE and nothing else network-related; network code lives only in
+  `app/src/online` (see `app/build.gradle.kts`, "online / offline"). Needs the KLIPY key (env `PBOARD_KLIPY_KEY` or
+  `~/.config/pboard/klipy.key`, never committed).
+- **offline** (`pboard-offline-<versionName>.apk`, the default build): no network permission and never will (the
+  build fails if one appears, see "Build checks").
+
+Neither updates itself: updates reach a phone through an external updater app (Obtainium) or adb.
 
 ## TL;DR
 
@@ -10,9 +18,44 @@ tools/release.sh --tag v0.2.0      # from a clean main checkout: tag, build, sig
 tools/release/serve_repo.sh        # optional: serve dist/repo on a private address for Obtainium on the phone
 ```
 
-Output in `dist/<versionName>/`: `pboard-<versionName>.apk`, `.apk.sha256`, `RELEASE_NOTES.md` (merges since the
-previous tag), `CHANGELOG.md` (all releases), `release.json` (version, commit, signer, size, permissions) and
-`mapping.txt` (R8 mapping, needed to read crash stack traces; keep it, do not publish it). `dist/` is gitignored.
+Output in `dist/<versionName>/`: `pboard-<versionName>.apk` and `pboard-offline-<versionName>.apk` with their
+`.apk.sha256`, `RELEASE_NOTES.md` (merges since the previous tag), `CHANGELOG.md` (all releases), `release.json`
+(version, commit, signer, size, permissions; `offline` holds the offline APK's) and `mapping.txt` /
+`mapping-offline.txt` (R8 mappings, needed to read crash stack traces; keep them, do not publish them). `dist/` is
+gitignored. Obtainium tells the two apart by file name (`^pboard-[0-9]` vs `^pboard-offline-[0-9]`).
+
+## Packs (the `packs` release)
+
+Voice typing, Scan text and translation languages are separate pack APKs (modules `voicepack`, `voicepackaccurate`,
+`scanpack`, `translatepack`), signed exactly like the app (release key + rotation lineage). They are published as the
+assets of one GitHub release with the fixed tag `packs`, next to an `index.json` (format 1: name, package,
+versionCode, file, sizeBytes, sha256, signerSha256, about, abis). The online build reads
+`https://github.com/Ahmad-A0/pboard/releases/download/packs/index.json` and downloads APKs from the same place; anyone
+can also install them by hand.
+
+```
+tools/release/packs_release.sh          # all packs (every translation language with released models) into dist/packs-release/
+```
+
+It prints the `gh release create/upload` commands; nothing is uploaded by the script. Upload `index.json` last, so
+the index never lists a file that is not there yet. Updating a pack means a higher versionCode (translation:
+`-PtranslatePackVersion=N` / `build_pack.py --version N`; voice/scan: the module's `versionCode`), rebuilding and
+replacing the assets; installed copies then show "Update" in Settings › Downloads. A pack that needs a newer app can
+say so with `minAppVersion` in the index (not written by default).
+
+How the online build uses a download (`dev.pboard.packs`, `dev.pboard.net.PackDownloads`): Android's
+DownloadManager fetches the APK into app-specific external storage (resumable, its own progress notification, waits
+for Wi-Fi when the user chose "Wait for Wi-Fi"); pboard then checks the SHA-256 against the index and, with
+`PackageManager.getPackageArchiveInfo(GET_SIGNING_CERTIFICATES)`, that the APK is the expected package and version
+and is signed by exactly the certificate that signs the running app (a release app takes release-signed packs only,
+a debug build debug-signed ones), extracts the device ABI's native libraries, and moves it into
+`noBackupFilesDir/packs/<package>/<versionCode>-<time>/` with one rename. Anything else is deleted. Packs installed as
+apps keep working; when both exist the higher versionCode is used.
+
+Testing on an emulator: `tools/packs/serve_test_packs.sh --serial emulator-<port>` builds debug-signed packs (with
+x86_64 code), serves them on the build host and points a debug pboard at them (debug builds only: plain HTTP to
+10.0.2.2 is allowed by `src/debug/res/xml/debug_network_security.xml`, and only a debuggable pboard reads the override
+file).
 
 ## Signing
 
@@ -98,8 +141,10 @@ everything. `tools/release.sh` writes both into the release directory.
   it requests INTERNET, ACCESS_NETWORK_STATE, any Wi-Fi/Bluetooth/NFC/UWB/location permission, push/ad-ID permissions,
   or any permission not on the allowlist. The allowlist is androidx core's signature-level
   `dev.pboard.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, `RECORD_AUDIO` (opt-in on-device voice typing) and
-  `READ_CONTACTS` (opt-in "Suggest contact names": display names, in memory only). Requested permissions are written to
-  `app/build/reports/permissions/<variant>.txt`. `tools/release.sh` re-checks the final APK with `aapt2`.
+  `READ_CONTACTS` (opt-in "Suggest contact names": display names, in memory only). The online build
+  (`-Ppboard.online=true`) additionally allows exactly INTERNET and ACCESS_NETWORK_STATE; everything else stays
+  forbidden. Requested permissions are written to `app/build/reports/permissions/<variant>.txt`. `tools/release.sh`
+  re-checks both final APKs with `aapt2` (offline: no network permission; online: exactly those two).
 - R8: release builds are minified and resource-shrunk (`proguard-android-optimize.txt`, no custom rules needed so far).
   The conformance quick gate and the benchmark harness always run the minified release build, so a stripped class
   shows up there.
@@ -109,8 +154,9 @@ everything. `tools/release.sh` writes both into the release directory.
 ## Data durability across updates
 
 An update (same signer, higher versionCode) keeps all app data. Only an uninstall, "Clear storage", or a signer
-change (which forces an uninstall) loses it. pboard writes nothing to cache or external storage, and backup / device
-transfer are disabled for privacy, so the data below exists only on the phone.
+change (which forces an uninstall) loses it. pboard writes nothing to cache or external storage (except, in the
+online build, a pack download in progress, which is deleted once installed), and backup / device transfer are disabled
+for privacy, so the data below exists only on the phone.
 
 | Data | Where | Format version | Rule / migration | Test |
 |---|---|---|---|---|
@@ -120,6 +166,8 @@ transfer are disabled for privacy, so the data below exists only on the phone.
 | Emoji recents | `shared_prefs/emoji.xml`, key `recent` (U+0001-separated) | implicit v1 | cosmetic; a changed encoding must use a new key | - |
 | Custom theme images | `filesDir/themes/<id>.jpg` (ids in the `custom_themes` setting) | JPEG | - | - |
 | Clipboard history | memory only, never written | - | lost on every process restart, by design | - |
+| Downloaded packs (online build; both builds read them) | `noBackupFilesDir/packs/<package>/<versionCode>-<time>/` (`base.apk`, `lib/`, `pack.properties`), index cache `.index.json` + `.index.etag` | the pack APK itself; index format 1 (`PackIndex.FORMAT`) | an index of a newer format is ignored (the cached one stays usable); unknown index keys are ignored | `PackIndexTest`, `PackRulesTest` |
+| Running downloads | `shared_prefs/pack_downloads.xml` (`job.<package>` = id, name, versionCode, file, size, sha256) | implicit v1 | a lost record only loses the download in progress | - |
 
 When changing a format: bump its version constant, add the migration (old -> new) to its reader, add the new
 version's frozen sample (the `writeSamples` / `writeKeys` test helpers write the current version's sample only if it

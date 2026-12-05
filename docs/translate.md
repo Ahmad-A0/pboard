@@ -2,8 +2,9 @@
 
 pboard's Translate works like Gboard 18.6's toolbar Translate: the strip area grows a translate band with
 source/target language chips and an input box. You type in the source language and the translation is written live
-into the app's field. Gboard sends the text to Google's servers. pboard translates **on the device**, has no
-INTERNET permission, and stores nothing you type.
+into the app's field. Gboard sends the text to Google's servers. pboard translates **on the device** and stores
+nothing you type; the offline build has no INTERNET permission at all, and the online build uses the network only to
+download a translation pack when asked (nothing typed is ever sent).
 
 | | |
 |---|---|
@@ -149,9 +150,10 @@ registry for `build_pack.py --registry`).
 
 ## 2. Translation packs (format 1)
 
-pboard has no network access, so models are installed separately. Nothing large is in pboard's APK. A pack holds
-one or more one-directional models and is either a **pack APK** or a **pack file**. Packs contain data only:
-nothing in a pack is ever executed.
+Models are installed separately; nothing large is in pboard's APK. A pack holds one or more one-directional
+models and is either a **pack APK** (installed as an app, or downloaded by the online build from the project's
+`packs` release and kept, verified, in pboard's storage: `dev.pboard.packs`) or a **pack file** (imported). Packs
+contain data only: nothing in a pack is ever executed.
 
 ```
 manifest.json
@@ -258,7 +260,9 @@ gitignored `docs/ref/gboard/translate/`. pboard's code draws the same geometry i
   resets an explicit source on reopen). Swap exchanges them if the reverse model is installed; otherwise a status
   line says which model is missing. Recents: `translate_recent_sources` / `translate_recent_targets`.
 - **No pack installed**: the box becomes a status pill ("Add a translation language") that opens Settings ›
-  Translate (Gboard shows "Network unavailable" in the same pill when offline).
+  Translate (Gboard shows "Network unavailable" in the same pill when offline). In the online build the pill and the
+  pickers list every language; one not downloaded yet carries a download mark, and picking it asks "Download
+  <language>?" with its size, then shows the progress and switches to it when ready, without reopening.
 - **Deliberate differences from Gboard**:
   - no "Detect language" (it needs a language identifier; the source is explicit);
   - no consent dialog (nothing leaves the device);
@@ -271,7 +275,10 @@ switch "Translate your replies", which pboard omits.
 
 ## 4. Privacy
 
-- No network code and no INTERNET permission. Models come from packs the user installs or picks.
+- Offline build: no network code and no INTERNET permission. Models come from packs the user installs or picks.
+- Online build: additionally downloads pack APKs from the project's GitHub release `packs` when the user asks (plain
+  GETs of public files); each download must match the index's SHA-256 and be signed with pboard's own key before
+  it is used (`dev.pboard.packs.PackRules.verify`). Nothing typed is sent.
 - The text typed in the box and the translation exist only in memory. The per-sentence cache is dropped together
   with the model when the bar closes. Nothing is logged except the model load time.
 - The box inherits the field's `IME_FLAG_NO_PERSONALIZED_LEARNING` (no learning from incognito fields). Translate
@@ -302,7 +309,8 @@ python3 tools/translate/score.py <floresDir> <outDir>
 - "Detect language" as a source (Gboard's default). It needs a small on-device language identifier: the Firefox
   vocabularies are joint (English + X), so they cannot tell the two apart.
 - Pivoting through English for X→Y pairs without a direct model (two models in memory: ~80 MB).
-- Pack distribution: pack APKs/zips are built with `build_pack.py` and side-loaded (pboard cannot download).
+- Pack distribution: the online build downloads pack APKs (`tools/release/packs_release.sh`); the offline build
+  installs them by hand or imports zips (`build_pack.py`).
   Shipping them uncompressed in the pack APK would cut the load from 0.45 s to ~0.15 s but makes the APK ~35 % larger.
 - Speed headroom for long texts: run the encoder on the two A76 cores, batch sentences.
 - The merge gate does not run `:translate:test` yet.

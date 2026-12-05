@@ -89,7 +89,9 @@ class ToolbarLayoutTest {
     @Test
     fun offeredHidesPlannedItems() {
         val l = ToolbarLayout.DEFAULT.offered(largeScreen = false)
-        assertFalse(l.order.any { it.availability != ToolbarItem.Availability.ALWAYS })
+        assertFalse(l.order.any { it.availability != ToolbarItem.Availability.ALWAYS && it.availability != ToolbarItem.Availability.ONLINE })
+        // GIF search: only in an online build that has a KLIPY key.
+        assertEquals(dev.pboard.net.MediaSearch.available, ToolbarItem.GIF in l.order)
         assertEquals(3, l.pinnedCount)
     }
 

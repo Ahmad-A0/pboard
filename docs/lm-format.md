@@ -307,9 +307,11 @@ lm.setDialect(usOverlay)                         // switch en_GB <-> en_US insta
 `logProb` remembers the last resolved context per thread. A decoder that scores many candidates in one
 context pays about 0.7 µs per candidate on a desktop JVM.
 
-## Shipping packs without network access
+## Shipping packs
 
-pboard has no INTERNET permission, so additional language packs reach the device in one of three ways.
+The offline build has no INTERNET permission, so additional language packs reach it in one of three ways (the
+online build can also download pack APKs into its own storage, as it does for voice, scan and translation packs:
+`dev.pboard.packs`).
 All three end in a `ByteBuffer` handed to `LmPack.wrap()`, or a file opened with `LmPack.open()`.
 
 1. **Bundled asset** (current English packs). Ship the pack in `app/src/main/assets/lm/`; `.lm` and `.lmo`
